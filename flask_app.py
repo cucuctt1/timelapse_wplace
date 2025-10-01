@@ -21,14 +21,130 @@ app.secret_key = os.getenv('FLASK_SECRET_KEY', 'your-secret-key-change-in-produc
 db_handler = None
 capture_task = None
 is_capturing = False
+debug_mode = False
+auto_capture = False
+app_logs = []  # Store application logs
+
+# Logging configuration
+import logging
+from collections import deque
+
+class FlaskLogHandler(logging.Handler):
+    """Custom log handler to capture logs for UI display"""
+    def __init__(self):
+        super().__init__()
+        self.logs = deque(maxlen=100)  # Keep last 100 log entries
+    
+    def emit(self, record):
+        log_entry = {
+            'timestamp': datetime.fromtimestamp(record.created).strftime('%H:%M:%S'),
+            'level': record.levelname,
+            'message': record.getMessage(),
+            'module': record.name
+        }
+        self.logs.append(log_entry)
+        app_logs.append(log_entry)  # Also add to global logs
+
+# Set up logging
+log_handler = FlaskLogHandler()
+log_handler.setLevel(logging.INFO)
+logging.getLogger().addHandler(log_handler)
+logger = logging.getLogger(__name__)
 
 async def init_db_handler():
     """Initialize database handler"""
-    global db_handler
+    global db_handler, debug_mode, auto_capture
     if not db_handler:
         db_handler = await get_db_handler()
         await db_handler.initialize()
+        
+        # Set debug settings
+        debug_mode = os.getenv('DEBUG_MODE', 'false').lower() == 'true'
+        auto_capture = os.getenv('DEBUG_AUTO_CAPTURE', 'false').lower() == 'true'
+        
+        if debug_mode:
+            logger.info("🐛 Debug mode enabled")
+            if auto_capture:
+                logger.info("🔄 Auto-capture enabled in debug mode")
+                # Start auto capture in a separate thread since Flask doesn't handle async well
+                import threading
+                threading.Thread(target=lambda: run_async(start_auto_capture()), daemon=True).start()
+                
     return db_handler
+
+async def start_auto_capture():
+    """Start automatic capture in debug mode"""
+    global is_capturing
+    
+    if is_capturing:
+        return
+        
+    # Get coordinates from environment
+    cord_start = os.getenv('CORD_START')
+    cord_end = os.getenv('CORD_END')
+    interval = int(os.getenv('INTERVAL', 60))
+    
+    if not cord_start or not cord_end:
+        logger.error("❌ Auto-capture failed: CORD_START and CORD_END not configured")
+        return
+    
+    try:
+        cord1 = tuple(map(int, cord_start.split(',')))
+        cord2 = tuple(map(int, cord_end.split(',')))
+        
+        is_capturing = True
+        logger.info(f"🚀 Auto-capture started: interval={interval}s, coords={cord1}->{cord2}")
+        
+        # Start background capture
+        asyncio.create_task(capture_loop(cord1, cord2, interval))
+        
+    except Exception as e:
+        logger.error(f"❌ Auto-capture setup failed: {e}")
+
+async def capture_loop(cord1, cord2, interval):
+    """Background capture loop"""
+    global is_capturing, db_handler
+    
+    frame_count = 0
+    
+    try:
+        while is_capturing:
+            try:
+                frame_count += 1
+                logger.info(f"📸 Capturing frame #{frame_count}...")
+                
+                # Capture frame
+                snapshot = get_snapshot(cord1, cord2)
+                
+                # Save to database/cache
+                if db_handler:
+                    success = await db_handler.save_frame(
+                        snapshot,
+                        metadata={
+                            "frame_number": frame_count,
+                            "coordinates": {"start": cord1, "end": cord2},
+                            "capture_time": datetime.now().isoformat(),
+                            "original_size_mb": snapshot.nbytes / (1024 * 1024)
+                        }
+                    )
+                    
+                    if success:
+                        logger.info(f"✅ Frame #{frame_count} saved successfully")
+                    else:
+                        logger.warning(f"⚠️ Frame #{frame_count} save failed")
+                
+                # Wait for next capture
+                await asyncio.sleep(interval)
+                
+            except Exception as e:
+                logger.error(f"❌ Error capturing frame #{frame_count}: {e}")
+                await asyncio.sleep(5)  # Wait 5 seconds before retry
+                
+    except asyncio.CancelledError:
+        logger.info("🛑 Capture loop cancelled")
+        raise
+    finally:
+        is_capturing = False
 
 def run_async(coro):
     """Helper to run async functions in Flask"""
@@ -75,9 +191,15 @@ def api_status():
             'memory': {
                 'used_mb': round(memory_usage_mb, 1),
                 'total_mb': round(memory_total_mb, 1),
-                'percentage': round(memory_percentage, 1)
+                'percentage': round(memory_percentage, 1),
+                'limits_disabled': debug_mode and handler.debug_disable_ram_limits if handler else False
             },
             'video_info': video_info,
+            'debug': {
+                'mode': debug_mode,
+                'auto_capture': auto_capture,
+                'ram_limits_disabled': debug_mode and handler.debug_disable_ram_limits if handler else False
+            },
             'timestamp': datetime.now().isoformat()
         })
     except Exception as e:
@@ -333,6 +455,42 @@ def process_comparison():
             'change_percentage': round(change_percentage, 2),
             'changed_pixels': int(changed_pixels),
             'total_pixels': int(total_valid_pixels),
+            'timestamp': datetime.now().isoformat()
+        })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/logs')
+def get_logs():
+    """Get application logs"""
+    try:
+        # Get logs from the log handler
+        logs = list(log_handler.logs) if hasattr(log_handler, 'logs') else app_logs[-50:]  # Last 50 logs
+        
+        return jsonify({
+            'logs': logs,
+            'total_count': len(logs),
+            'debug_mode': debug_mode,
+            'auto_capture': auto_capture,
+            'timestamp': datetime.now().isoformat()
+        })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/logs/clear', methods=['POST'])
+def clear_logs():
+    """Clear application logs"""
+    try:
+        global app_logs
+        app_logs.clear()
+        if hasattr(log_handler, 'logs'):
+            log_handler.logs.clear()
+        
+        logger.info("🗑️ Application logs cleared")
+        
+        return jsonify({
+            'success': True,
+            'message': 'Logs cleared successfully',
             'timestamp': datetime.now().isoformat()
         })
     except Exception as e:

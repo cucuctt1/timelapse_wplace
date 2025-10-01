@@ -79,6 +79,49 @@
             font-size: 12px;
             color: #6c757d;
         }
+        
+        .log-entry {
+            padding: 4px 12px;
+            border-bottom: 1px solid #e9ecef;
+            word-wrap: break-word;
+        }
+        
+        .log-entry:last-child {
+            border-bottom: none;
+        }
+        
+        .log-timestamp {
+            color: #6c757d;
+            font-weight: bold;
+        }
+        
+        .log-level-INFO {
+            color: #0d6efd;
+        }
+        
+        .log-level-WARNING {
+            color: #fd7e14;
+        }
+        
+        .log-level-ERROR {
+            color: #dc3545;
+        }
+        
+        .log-level-DEBUG {
+            color: #6f42c1;
+        }
+        
+        .log-message {
+            margin-left: 8px;
+        }
+        
+        .debug-badge {
+            background-color: #6f42c1;
+            color: white;
+            font-size: 10px;
+            padding: 2px 6px;
+            border-radius: 3px;
+        }
     </style>
     
     {% block head %}{% endblock %}

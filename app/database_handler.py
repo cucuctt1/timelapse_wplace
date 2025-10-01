@@ -35,8 +35,20 @@ class DatabaseHandler:
     
     def __init__(self):
         self.database_url = os.getenv('DATABASE_URL')
-        self.max_db_size_mb = 1000  # 1GB database limit (1000MB)
-        self.max_ram_frames = 20    # 20 frame RAM cache limit (reduced for 200MB total)
+        
+        # Debug mode settings
+        self.debug_mode = os.getenv('DEBUG_MODE', 'false').lower() == 'true'
+        self.debug_disable_ram_limits = os.getenv('DEBUG_DISABLE_RAM_LIMITS', 'false').lower() == 'true'
+        
+        # Memory limits (disabled in debug mode)
+        if self.debug_mode and self.debug_disable_ram_limits:
+            self.max_db_size_mb = 10000  # 10GB for local testing
+            self.max_ram_frames = 1000   # 1000 frame cache for local testing
+            logger.info("🐛 DEBUG MODE: RAM limits disabled for local testing")
+        else:
+            self.max_db_size_mb = 1000  # 1GB database limit (1000MB)
+            self.max_ram_frames = 20    # 20 frame RAM cache limit (reduced for 200MB total)
+            
         self.max_chunk_size_mb = 50  # 50MB per zip chunk
         self.video_rebuild_interval = 20  # Rebuild video every 20 frames
         

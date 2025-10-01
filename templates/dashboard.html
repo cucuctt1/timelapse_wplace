@@ -50,7 +50,7 @@
                             <small id="memory-usage-text" class="text-muted">-- MB / -- MB (--.--%)</small>
                         </div>
                         <div>
-                            <small class="text-muted">Limit: 200 MB total system</small>
+                            <small class="text-muted" id="memory-limit-text">Limit: 200 MB total system</small>
                         </div>
                     </div>
                 </div>
@@ -244,6 +244,42 @@
     </div>
 </div>
 
+<!-- Application Logs Card -->
+<div class="row">
+    <div class="col-12 mb-4">
+        <div class="card">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <h5 class="mb-0">
+                    <i class="fas fa-terminal me-2"></i>
+                    Application Logs
+                    <small class="text-muted ms-2" id="debug-indicator"></small>
+                </h5>
+                <div>
+                    <button class="btn btn-outline-secondary btn-sm me-2" id="refresh-logs-btn">
+                        <i class="fas fa-refresh me-1"></i>Refresh
+                    </button>
+                    <button class="btn btn-outline-danger btn-sm" id="clear-logs-btn">
+                        <i class="fas fa-trash me-1"></i>Clear
+                    </button>
+                </div>
+            </div>
+            <div class="card-body p-0">
+                <div id="logs-container" style="height: 300px; overflow-y: auto; background-color: #f8f9fa; font-family: 'Courier New', monospace; font-size: 12px;">
+                    <div class="p-3 text-muted text-center">
+                        <i class="fas fa-spinner fa-spin me-2"></i>Loading logs...
+                    </div>
+                </div>
+            </div>
+            <div class="card-footer">
+                <small class="text-muted">
+                    <i class="fas fa-info-circle me-1"></i>
+                    Auto-refresh every 5 seconds • Last 100 entries shown
+                </small>
+            </div>
+        </div>
+    </div>
+</div>
+
 <!-- Database Wipe Modal -->
 <div class="modal fade" id="wipeModal" tabindex="-1">
     <div class="modal-dialog">
@@ -348,6 +384,7 @@ $(document).ready(function() {
     function updateMemoryStatus(memory) {
         const bar = $('#memory-usage-bar');
         const text = $('#memory-usage-text');
+        const limitText = $('#memory-limit-text');
         
         const percentage = Math.round(memory.percentage * 10) / 10;
         bar.css('width', percentage + '%')
@@ -355,6 +392,13 @@ $(document).ready(function() {
            .addClass('progress-bar ' + getStatusClass(percentage));
         
         text.text(`${memory.used_mb} MB / ${memory.total_mb} MB (${percentage}%)`);
+        
+        // Update limit text based on debug mode
+        if (memory.limits_disabled) {
+            limitText.html('<span class="debug-badge me-1">DEBUG</span>RAM limits disabled');
+        } else {
+            limitText.text('Limit: 200 MB total system');
+        }
     }
     
     function updateCaptureStatus(data) {
@@ -582,6 +626,112 @@ $(document).ready(function() {
     
     // Update process tracking every 30 seconds
     setInterval(updateProcessTracking, 30000);
+    
+    // Load initial logs and set up auto-refresh
+    updateLogs();
+    setInterval(updateLogs, 5000);  // Refresh logs every 5 seconds
+    
+    function updateLogs() {
+        $.get('/api/logs')
+            .done(function(data) {
+                displayLogs(data.logs);
+                updateDebugIndicator(data.debug_mode, data.auto_capture);
+            })
+            .fail(function() {
+                $('#logs-container').html(`
+                    <div class="p-3 text-danger text-center">
+                        <i class="fas fa-exclamation-triangle me-2"></i>Failed to load logs
+                    </div>
+                `);
+            });
+    }
+    
+    function displayLogs(logs) {
+        const container = $('#logs-container');
+        
+        if (!logs || logs.length === 0) {
+            container.html(`
+                <div class="p-3 text-muted text-center">
+                    <i class="fas fa-info-circle me-2"></i>No logs available
+                </div>
+            `);
+            return;
+        }
+        
+        let html = '';
+        // Show logs in reverse order (newest first)
+        logs.slice().reverse().forEach(function(log) {
+            html += `
+                <div class="log-entry">
+                    <span class="log-timestamp">[${log.timestamp}]</span>
+                    <span class="log-level-${log.level}">[${log.level}]</span>
+                    <span class="log-message">${escapeHtml(log.message)}</span>
+                    ${log.module ? `<small class="text-muted ms-2">(${log.module})</small>` : ''}
+                </div>
+            `;
+        });
+        
+        container.html(html);
+        
+        // Auto-scroll to bottom (newest logs)
+        container.scrollTop(0);
+    }
+    
+    function updateDebugIndicator(debugMode, autoCapture) {
+        const indicator = $('#debug-indicator');
+        
+        if (debugMode) {
+            let badges = '<span class="debug-badge">DEBUG</span>';
+            if (autoCapture) {
+                badges += ' <span class="debug-badge">AUTO-CAPTURE</span>';
+            }
+            indicator.html(badges);
+        } else {
+            indicator.empty();
+        }
+    }
+    
+    function escapeHtml(unsafe) {
+        return unsafe
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;")
+            .replace(/'/g, "&#039;");
+    }
+    
+    // Log controls
+    $('#refresh-logs-btn').click(function() {
+        const btn = $(this);
+        btn.prop('disabled', true).html('<i class="fas fa-spinner fa-spin me-1"></i>Refreshing...');
+        
+        updateLogs();
+        
+        setTimeout(function() {
+            btn.prop('disabled', false).html('<i class="fas fa-refresh me-1"></i>Refresh');
+        }, 1000);
+    });
+    
+    $('#clear-logs-btn').click(function() {
+        if (!confirm('Are you sure you want to clear all logs?')) {
+            return;
+        }
+        
+        const btn = $(this);
+        btn.prop('disabled', true).html('<i class="fas fa-spinner fa-spin me-1"></i>Clearing...');
+        
+        $.post('/api/logs/clear')
+            .done(function(data) {
+                showAlert('Logs cleared successfully', 'success');
+                updateLogs();
+            })
+            .fail(function(xhr) {
+                showAlert('Failed to clear logs', 'danger');
+            })
+            .always(function() {
+                btn.prop('disabled', false).html('<i class="fas fa-trash me-1"></i>Clear');
+            });
+    });
 });
 </script>
 {% endblock %}
