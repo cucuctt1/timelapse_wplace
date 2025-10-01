@@ -83,6 +83,12 @@ def get_snapshot(cord1,cord2):
     crop_y2 = (numy * TILE_SIZE) - (1000 - cord2[3])
 
     cropped_image = crop_image(final_image, crop_x1, crop_y1, crop_x2, crop_y2)
+    
+    # Replace transparent pixels with placeholder color [158, 189, 255, 255]
+    if len(cropped_image.shape) == 3 and cropped_image.shape[2] == 4:  # RGBA
+        transparent_mask = cropped_image[:, :, 3] == 0
+        cropped_image[transparent_mask] = [158, 189, 255, 255]
+    
     #change data type to uint8
     cropped_image = cropped_image.astype(np.uint8)
     return cropped_image

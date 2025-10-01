@@ -1,6 +1,9 @@
-# Core dependencies
+# Web frameworks
 fastapi==0.104.1
 uvicorn[standard]==0.24.0
+flask==3.0.0
+
+# Core dependencies
 python-dotenv==1.0.0
 
 # Database
@@ -15,6 +18,9 @@ requests==2.31.0
 
 # File operations
 aiofiles==23.2.1
+
+# System monitoring
+psutil==5.9.6
 
 # Development dependencies (optional)
 pytest==7.4.3

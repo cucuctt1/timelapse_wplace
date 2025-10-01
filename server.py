@@ -1,8 +1,9 @@
 import asyncio
 import os
+import io
 from datetime import datetime
 from fastapi import FastAPI, HTTPException, BackgroundTasks, status
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 import uvicorn
 from contextlib import asynccontextmanager
@@ -72,7 +73,10 @@ async def root():
             "start_capture": "/capture/start",
             "stop_capture": "/capture/stop",
             "backup": "/backup",
-            "video_info": "/video/info"
+            "video_info": "/video/info",
+            "database_usage": "/database/usage",
+            "video_preview": "/video/preview",
+            "video_download": "/video/download"
         }
     }
 
@@ -218,6 +222,71 @@ async def get_video_info():
     
     return info
 
+@app.get("/database/usage")
+async def get_database_usage():
+    """Get database usage statistics"""
+    global db_handler
+    
+    if not db_handler:
+        raise HTTPException(status_code=503, detail="Database handler not available")
+    
+    usage = await db_handler.get_database_usage()
+    return usage
+
+@app.get("/video/preview")
+async def get_video_preview():
+    """Get preview video (cached, no processing delay)"""
+    global db_handler
+    
+    if not db_handler:
+        raise HTTPException(status_code=503, detail="Database handler not available")
+    
+    video_data = await db_handler.get_video_cache()
+    
+    if not video_data:
+        raise HTTPException(status_code=404, detail="No preview video available")
+    
+    return StreamingResponse(
+        io.BytesIO(video_data),
+        media_type="image/gif",
+        headers={"Content-Disposition": "inline; filename=preview.gif"}
+    )
+
+@app.get("/video/download")
+async def download_video():
+    """Download complete video (pre-built, instant download)"""
+    global db_handler
+    
+    if not db_handler:
+        raise HTTPException(status_code=503, detail="Database handler not available")
+    
+    video_data = await db_handler.get_video_cache()
+    
+    if not video_data:
+        raise HTTPException(status_code=404, detail="No video available for download")
+    
+    return StreamingResponse(
+        io.BytesIO(video_data),
+        media_type="image/gif",
+        headers={"Content-Disposition": "attachment; filename=timelapse.gif"}
+    )
+
+@app.post("/video/rebuild")
+async def rebuild_video(background_tasks: BackgroundTasks):
+    """Force rebuild video cache"""
+    global db_handler
+    
+    if not db_handler:
+        raise HTTPException(status_code=503, detail="Database handler not available")
+    
+    # Run rebuild in background
+    background_tasks.add_task(_rebuild_video_task)
+    
+    return {
+        "message": "Video rebuild started in background",
+        "timestamp": datetime.now().isoformat()
+    }
+
 @app.delete("/video/reset")
 async def reset_video():
     """Reset current video (start fresh)"""
@@ -286,6 +355,21 @@ async def _run_backup():
     except Exception as e:
         print(f"Backup failed: {e}")
         return []
+
+async def _rebuild_video_task():
+    """Background task for rebuilding video"""
+    global db_handler
+    
+    try:
+        success = await db_handler.force_rebuild_video()
+        if success:
+            print(f"Video rebuild completed at {datetime.now()}")
+        else:
+            print(f"Video rebuild failed at {datetime.now()}")
+        return success
+    except Exception as e:
+        print(f"Video rebuild failed: {e}")
+        return False
 
 if __name__ == "__main__":
     # Configuration

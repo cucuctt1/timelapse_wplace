@@ -35,9 +35,10 @@ class DatabaseHandler:
     
     def __init__(self):
         self.database_url = os.getenv('DATABASE_URL')
-        self.max_db_size_mb = 250  # 250MB database limit
-        self.max_ram_frames = 40   # 40 frame RAM cache limit
+        self.max_db_size_mb = 1000  # 1GB database limit (1000MB)
+        self.max_ram_frames = 20    # 20 frame RAM cache limit (reduced for 200MB total)
         self.max_chunk_size_mb = 50  # 50MB per zip chunk
+        self.video_rebuild_interval = 20  # Rebuild video every 20 frames
         
         # RAM cache for when database is unavailable
         self.ram_cache = deque(maxlen=self.max_ram_frames)
@@ -49,6 +50,9 @@ class DatabaseHandler:
         
         # Current video session
         self.current_video_id = None
+        
+        # Video processing
+        self.last_video_rebuild_frame = 0
         
     async def initialize(self):
         """Initialize database connection and create tables if needed"""
@@ -103,12 +107,29 @@ class DatabaseHandler:
                 )
             """)
             
+            # Video cache table for pre-built videos
+            await conn.execute("""
+                CREATE TABLE IF NOT EXISTS video_cache (
+                    id SERIAL PRIMARY KEY,
+                    video_id INTEGER REFERENCES videos(id) ON DELETE CASCADE,
+                    video_data BYTEA NOT NULL,
+                    frame_count INTEGER NOT NULL,
+                    last_frame_number INTEGER NOT NULL,
+                    video_format VARCHAR(10) DEFAULT 'mp4',
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    file_size_bytes INTEGER NOT NULL
+                )
+            """)
+            
             # Create indexes for better performance
             await conn.execute("""
                 CREATE INDEX IF NOT EXISTS idx_frames_video_id ON frames(video_id)
             """)
             await conn.execute("""
                 CREATE INDEX IF NOT EXISTS idx_frames_timestamp ON frames(timestamp)
+            """)
+            await conn.execute("""
+                CREATE INDEX IF NOT EXISTS idx_video_cache_video_id ON video_cache(video_id)
             """)
     
     async def check_database_health(self) -> bool:
@@ -127,6 +148,24 @@ class DatabaseHandler:
             self.is_db_alive = False
             return False
     
+    def _replace_transparent_pixels(self, image_array: np.ndarray) -> np.ndarray:
+        """
+        Replace transparent pixels with placeholder color [158, 189, 255, 255]
+        
+        Args:
+            image_array: NumPy array representing the image
+            
+        Returns:
+            Modified image array with replaced transparent pixels
+        """
+        if len(image_array.shape) == 3 and image_array.shape[2] == 4:  # RGBA
+            # Create mask for transparent pixels (alpha == 0)
+            transparent_mask = image_array[:, :, 3] == 0
+            # Replace with placeholder color
+            image_array[transparent_mask] = [158, 189, 255, 255]
+        
+        return image_array
+
     def preprocess_image(self, image_array: np.ndarray, quality: int = 80) -> bytes:
         """
         Preprocess image and compress to WebP format for storage efficiency
@@ -139,6 +178,9 @@ class DatabaseHandler:
             Compressed WebP image data as bytes
         """
         try:
+            # Replace transparent pixels first
+            image_array = self._replace_transparent_pixels(image_array.copy())
+            
             # Convert numpy array to PIL Image
             if image_array.dtype != np.uint8:
                 image_array = image_array.astype(np.uint8)
@@ -238,6 +280,9 @@ class DatabaseHandler:
                         total_size_bytes = total_size_bytes + $2
                     WHERE id = $1
                 """, self.current_video_id, frame_data['compressed_size'])
+                
+                # Check if we need to rebuild video
+                await self._check_video_rebuild(conn, frame_number)
                 
                 logger.debug(f"Frame saved to database (compressed: {frame_data['compressed_size']} bytes)")
                 return True
@@ -486,6 +531,217 @@ class DatabaseHandler:
         except Exception as e:
             logger.error(f"Failed to get video info: {e}")
             return None
+    
+    async def _check_video_rebuild(self, conn, current_frame_number: int):
+        """Check if video needs rebuilding and trigger if necessary"""
+        try:
+            if (current_frame_number - self.last_video_rebuild_frame) >= self.video_rebuild_interval:
+                await self._rebuild_video_cache(conn)
+                self.last_video_rebuild_frame = current_frame_number
+                logger.info(f"Video rebuilt at frame {current_frame_number}")
+        except Exception as e:
+            logger.error(f"Video rebuild check failed: {e}")
+    
+    async def _rebuild_video_cache(self, conn):
+        """Rebuild video cache from current frames"""  
+        try:
+            if not self.current_video_id:
+                return
+                
+            # Get all frames for current video
+            frames = await conn.fetch("""
+                SELECT webp_data, frame_number FROM frames 
+                WHERE video_id = $1 
+                ORDER BY frame_number ASC
+            """, self.current_video_id)
+            
+            if len(frames) < 2:  # Need at least 2 frames for video
+                return
+            
+            # Generate video using memory-efficient processing
+            video_data = await self._create_video_from_frames(frames)
+            
+            if video_data:
+                # Delete old video cache
+                await conn.execute("""
+                    DELETE FROM video_cache WHERE video_id = $1
+                """, self.current_video_id)
+                
+                # Insert new video cache
+                await conn.execute("""
+                    INSERT INTO video_cache (video_id, video_data, frame_count, 
+                                           last_frame_number, file_size_bytes)
+                    VALUES ($1, $2, $3, $4, $5)
+                """, self.current_video_id, video_data, len(frames), 
+                    frames[-1]['frame_number'], len(video_data))
+                
+                logger.info(f"Video cache updated: {len(frames)} frames, {len(video_data)} bytes")
+                
+        except Exception as e:
+            logger.error(f"Video cache rebuild failed: {e}")
+    
+    async def _create_video_from_frames(self, frames) -> bytes:
+        """
+        Create video from frames using pure Python (no FFmpeg)
+        Memory-efficient processing in chunks
+        """
+        try:
+            import io
+            from PIL import Image
+            
+            # Process frames in chunks to manage memory
+            chunk_size = 10
+            processed_frames = []
+            
+            for i in range(0, len(frames), chunk_size):
+                chunk = frames[i:i + chunk_size]
+                chunk_images = []
+                
+                for frame in chunk:
+                    # Decompress WebP
+                    webp_data = frame['webp_data']
+                    img = Image.open(io.BytesIO(webp_data))
+                    # Convert to RGB for video compatibility
+                    if img.mode == 'RGBA':
+                        # Create white background
+                        rgb_img = Image.new('RGB', img.size, (255, 255, 255))
+                        rgb_img.paste(img, mask=img.split()[-1] if img.mode == 'RGBA' else None)
+                        img = rgb_img
+                    elif img.mode != 'RGB':
+                        img = img.convert('RGB')
+                    
+                    chunk_images.append(img)
+                
+                processed_frames.extend(chunk_images)
+                
+                # Clear chunk to free memory
+                del chunk_images
+                del chunk
+            
+            # Create GIF as video alternative (supported by browsers)
+            output_buffer = io.BytesIO()
+            
+            if processed_frames:
+                # Optimize for size: reduce colors and resize if needed
+                optimized_frames = []
+                for img in processed_frames:
+                    # Resize if too large (max 800px width)
+                    if img.width > 800:
+                        ratio = 800 / img.width
+                        new_height = int(img.height * ratio)
+                        img = img.resize((800, new_height), Image.Resampling.LANCZOS)
+                    
+                    # Convert to P mode for smaller GIF
+                    img = img.convert('P', palette=Image.ADAPTIVE, colors=128)
+                    optimized_frames.append(img)
+                
+                # Save as GIF
+                optimized_frames[0].save(
+                    output_buffer,
+                    format='GIF',
+                    save_all=True,
+                    append_images=optimized_frames[1:],
+                    duration=200,  # 200ms per frame = 5 FPS
+                    loop=0,
+                    optimize=True
+                )
+                
+                # Clear processed frames to free memory
+                del processed_frames
+                del optimized_frames
+            
+            return output_buffer.getvalue()
+            
+        except Exception as e:
+            logger.error(f"Video creation failed: {e}")
+            return None
+    
+    async def get_video_cache(self) -> Optional[bytes]:
+        """Get cached video data"""
+        try:
+            if not self.is_db_alive or not await self.check_database_health():
+                return None
+                
+            async with self.pool.acquire() as conn:
+                if not self.current_video_id:
+                    return None
+                    
+                video_cache = await conn.fetchrow("""
+                    SELECT video_data FROM video_cache 
+                    WHERE video_id = $1 
+                    ORDER BY created_at DESC 
+                    LIMIT 1
+                """, self.current_video_id)
+                
+                return video_cache['video_data'] if video_cache else None
+                
+        except Exception as e:
+            logger.error(f"Failed to get video cache: {e}")
+            return None
+    
+    async def get_database_usage(self) -> Dict[str, Any]:
+        """Get database usage statistics"""
+        try:
+            if not self.is_db_alive or not await self.check_database_health():
+                return {
+                    'total_size_mb': 0,
+                    'max_size_mb': self.max_db_size_mb,
+                    'usage_percentage': 0,
+                    'frames_count': len(self.ram_cache),
+                    'storage_mode': 'cache'
+                }
+                
+            async with self.pool.acquire() as conn:
+                # Get total size of all data
+                frames_size = await conn.fetchval("""
+                    SELECT COALESCE(SUM(compressed_size_bytes), 0) FROM frames
+                """) or 0
+                
+                video_cache_size = await conn.fetchval("""
+                    SELECT COALESCE(SUM(file_size_bytes), 0) FROM video_cache
+                """) or 0
+                
+                total_frames = await conn.fetchval("""
+                    SELECT COUNT(*) FROM frames
+                """) or 0
+                
+                total_size_bytes = frames_size + video_cache_size
+                total_size_mb = total_size_bytes / (1024 * 1024)
+                usage_percentage = (total_size_mb / self.max_db_size_mb) * 100
+                
+                return {
+                    'total_size_mb': round(total_size_mb, 2),
+                    'max_size_mb': self.max_db_size_mb,
+                    'usage_percentage': round(usage_percentage, 1),
+                    'frames_count': total_frames,
+                    'storage_mode': 'database',
+                    'frames_size_mb': round(frames_size / (1024 * 1024), 2),
+                    'video_cache_size_mb': round(video_cache_size / (1024 * 1024), 2)
+                }
+                
+        except Exception as e:
+            logger.error(f"Failed to get database usage: {e}")
+            return {
+                'total_size_mb': 0,
+                'max_size_mb': self.max_db_size_mb,
+                'usage_percentage': 0,
+                'frames_count': 0,
+                'storage_mode': 'error'
+            }
+    
+    async def force_rebuild_video(self) -> bool:
+        """Force rebuild video cache"""
+        try:
+            if not self.is_db_alive or not await self.check_database_health():
+                return False
+                
+            async with self.pool.acquire() as conn:
+                await self._rebuild_video_cache(conn)
+                return True
+                
+        except Exception as e:
+            logger.error(f"Force video rebuild failed: {e}")
+            return False
     
     async def close(self):
         """Clean up database connections"""
