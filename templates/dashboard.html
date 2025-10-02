@@ -94,6 +94,9 @@
                     <button class="btn btn-outline-primary" id="test-db-btn">
                         <i class="fas fa-database me-2"></i>Test Database
                     </button>
+                    <button class="btn btn-outline-warning" id="debug-capture-btn">
+                        <i class="fas fa-camera me-2"></i>Debug Capture Frame
+                    </button>
                     <button class="btn btn-outline-info" id="rebuild-video-btn">
                         <i class="fas fa-video me-2"></i>Rebuild Video
                     </button>
@@ -183,7 +186,7 @@
                         <div class="text-center text-muted">
                             <i class="fas fa-chart-area fa-3x mb-3"></i><br>
                             Process tracking disabled<br>
-                            <small>Configure REFERENCE_IMAGE_BASE64 in .env</small>
+                            <small>Configure REF_IMAGE_LINK in .env</small>
                         </div>
                     </div>
                 </div>
@@ -507,13 +510,43 @@ $(document).ready(function() {
             });
     });
     
+    $('#debug-capture-btn').click(function() {
+        const btn = $(this);
+        
+        // Disable all capture-related buttons during operation
+        disableCaptureButtons(true);
+        btn.html('<i class="fas fa-spinner fa-spin me-2"></i>Capturing...');
+        
+        $.post('/api/capture/debug')
+            .done(function(data) {
+                if (data.success) {
+                    showAlert(`Debug frame captured successfully! Resolution: ${data.resolution}, Size: ${data.size_mb}MB`, 'success');
+                    updateStatus(); // Refresh status to show new frame count
+                    loadVideoPreview(); // Refresh preview
+                } else {
+                    showAlert('Debug frame capture failed', 'warning');
+                }
+            })
+            .fail(function(xhr) {
+                const error = xhr.responseJSON ? xhr.responseJSON.error : 'Debug capture failed';
+                showAlert(error, 'danger');
+            })
+            .always(function() {
+                disableCaptureButtons(false);
+                btn.html('<i class="fas fa-camera me-2"></i>Debug Capture Frame');
+            });
+    });
+    
     $('#rebuild-video-btn').click(function() {
         const btn = $(this);
-        btn.prop('disabled', true).html('<i class="fas fa-spinner fa-spin me-2"></i>Rebuilding...');
+        
+        // Disable all video-related buttons during rebuild
+        disableVideoButtons(true);
+        btn.html('<i class="fas fa-spinner fa-spin me-2"></i>Rebuilding...');
         
         $.post('/api/video/rebuild')
             .done(function(data) {
-                showAlert(data.message, data.success ? 'success' : 'warning');
+                showAlert(data.message + (data.target_fps ? ` (${data.target_fps} FPS)` : ''), data.success ? 'success' : 'warning');
                 if (data.success) {
                     loadVideoPreview();
                 }
@@ -522,7 +555,8 @@ $(document).ready(function() {
                 showAlert('Video rebuild failed', 'danger');
             })
             .always(function() {
-                btn.prop('disabled', false).html('<i class="fas fa-video me-2"></i>Rebuild Video');
+                disableVideoButtons(false);
+                btn.html('<i class="fas fa-video me-2"></i>Rebuild Video');
             });
     });
     
@@ -732,6 +766,19 @@ $(document).ready(function() {
                 btn.prop('disabled', false).html('<i class="fas fa-trash me-1"></i>Clear');
             });
     });
+    
+    // Button state management functions
+    function disableCaptureButtons(disable) {
+        $('#debug-capture-btn, #capture-frame-btn').prop('disabled', disable);
+    }
+    
+    function disableVideoButtons(disable) {
+        $('#rebuild-video-btn, #download-video-btn').prop('disabled', disable);
+    }
+    
+    function disableAllActionButtons(disable) {
+        $('#test-db-btn, #debug-capture-btn, #rebuild-video-btn, #download-video-btn, #wipe-db-btn').prop('disabled', disable);
+    }
 });
 </script>
 {% endblock %}

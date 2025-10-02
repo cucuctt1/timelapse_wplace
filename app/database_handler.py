@@ -11,6 +11,7 @@ import aiofiles
 import io
 from PIL import Image
 import numpy as np
+import cv2
 from dotenv import load_dotenv
 
 # Load environment variables
@@ -55,6 +56,10 @@ class DatabaseHandler:
         # RAM cache for when database is unavailable
         self.ram_cache = deque(maxlen=self.max_ram_frames)
         self.cache_metadata = deque(maxlen=self.max_ram_frames)
+        
+        # Video cache for RAM mode
+        self.cached_video_data = None
+        self.cached_video_frames = 0
         
         # Database connection pool
         self.pool: Optional[asyncpg.Pool] = None
@@ -307,6 +312,9 @@ class DatabaseHandler:
     def _save_frame_to_cache(self, frame_data: Dict[str, Any]) -> bool:
         """Save frame to RAM cache when database is unavailable"""
         try:
+            # Check if cache will be full
+            was_full = len(self.ram_cache) >= self.max_ram_frames
+            
             # Add to cache (automatically removes oldest if at capacity)
             self.ram_cache.append(frame_data['webp_data'])
             self.cache_metadata.append({
@@ -316,11 +324,17 @@ class DatabaseHandler:
                 'metadata': frame_data['metadata']
             })
             
-            logger.debug(f"Frame saved to RAM cache ({len(self.ram_cache)}/{self.max_ram_frames})")
+            # Log with appropriate level
+            cache_info = f"({len(self.ram_cache)}/{self.max_ram_frames})"
+            if was_full:
+                logger.info(f"💾 Frame saved to RAM cache {cache_info} - oldest frame removed")
+            else:
+                logger.info(f"💾 Frame saved to RAM cache {cache_info}")
+                
             return True
             
         except Exception as e:
-            logger.error(f"RAM cache save failed: {e}")
+            logger.error(f"❌ RAM cache save failed: {e}")
             return False
     
     async def _manage_database_size(self, conn):
@@ -567,7 +581,8 @@ class DatabaseHandler:
                 ORDER BY frame_number ASC
             """, self.current_video_id)
             
-            if len(frames) < 2:  # Need at least 2 frames for video
+            if len(frames) < 1:  # Need at least 1 frame for video (even static image as video)
+                logger.warning("⚠️ No frames available for video building")
                 return
             
             # Generate video using memory-efficient processing
@@ -594,98 +609,221 @@ class DatabaseHandler:
     
     async def _create_video_from_frames(self, frames) -> bytes:
         """
-        Create video from frames using pure Python (no FFmpeg)
-        Memory-efficient processing in chunks
+        Create video from frames using app.py working method
+        Memory-efficient processing with proper video format
         """
         try:
             import io
+            import tempfile
             from PIL import Image
             
-            # Process frames in chunks to manage memory
-            chunk_size = 10
-            processed_frames = []
+            logger.info(f"🎬 Creating video from {len(frames)} frames using working app.py method")
             
-            for i in range(0, len(frames), chunk_size):
-                chunk = frames[i:i + chunk_size]
-                chunk_images = []
+            if len(frames) == 0:
+                logger.warning("⚠️ No frames provided for video creation")
+                return None
+            
+            # Create temporary video file
+            temp_video = tempfile.NamedTemporaryFile(suffix='.mp4', delete=False)
+            temp_video_path = temp_video.name
+            temp_video.close()
+            
+            video_writer = None
+            processed_count = 0
+            target_fps = int(os.getenv('TARGET_FPS', 30))
+            
+            try:
+                for frame_data in frames:
+                    try:
+                        # Get WebP data
+                        webp_data = frame_data['webp_data']
+                        
+                        # Convert WebP to PIL Image
+                        img_buffer = io.BytesIO(webp_data)
+                        pil_image = Image.open(img_buffer)
+                        
+                        # Convert RGBA to RGB with background color if needed
+                        if pil_image.mode == 'RGBA':
+                            # Create background color (same as app.py: #9EBDFF)
+                            rgb_img = Image.new('RGB', pil_image.size, (158, 189, 255))
+                            rgb_img.paste(pil_image, mask=pil_image.split()[3])  # Use alpha channel as mask
+                            pil_image = rgb_img
+                        elif pil_image.mode != 'RGB':
+                            pil_image = pil_image.convert('RGB')
+                        
+                        # Try OpenCV approach first, fallback to PIL if needed
+                        try:
+                            # Convert PIL to OpenCV format (RGB → BGR)
+                            frame = cv2.cvtColor(np.array(pil_image), cv2.COLOR_RGB2BGR)
+                            
+                            # Initialize video writer with first frame
+                            if video_writer is None:
+                                height, width = frame.shape[:2]
+                                fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+                                video_writer = cv2.VideoWriter(temp_video_path, fourcc, target_fps, (width, height))
+                                logger.info(f"📹 Video writer initialized: {width}x{height} @ {target_fps} fps")
+                            
+                            # Write frame to video
+                            video_writer.write(frame)
+                            
+                        except Exception as cv_error:
+                            logger.warning(f"⚠️ OpenCV failed, using PIL fallback: {cv_error}")
+                            # Fallback: collect frames for GIF creation
+                            if not hasattr(self, '_fallback_frames'):
+                                self._fallback_frames = []
+                            self._fallback_frames.append(pil_image)
+                            video_writer = 'fallback'  # Signal fallback mode
+                        processed_count += 1
+                        
+                        # Progress logging for larger videos
+                        if processed_count % 10 == 0:
+                            logger.info(f"📹 Processed {processed_count}/{len(frames)} frames")
+                        
+                    except Exception as frame_error:
+                        logger.warning(f"⚠️ Skipped corrupted frame: {frame_error}")
+                        continue
                 
-                for frame in chunk:
-                    # Decompress WebP
-                    webp_data = frame['webp_data']
-                    img = Image.open(io.BytesIO(webp_data))
-                    # Convert to RGB for video compatibility
-                    if img.mode == 'RGBA':
-                        # Create white background
-                        rgb_img = Image.new('RGB', img.size, (255, 255, 255))
-                        rgb_img.paste(img, mask=img.split()[-1] if img.mode == 'RGBA' else None)
-                        img = rgb_img
-                    elif img.mode != 'RGB':
-                        img = img.convert('RGB')
+                # Handle video creation completion
+                if video_writer == 'fallback':
+                    # Use PIL GIF fallback
+                    logger.info("🔄 Using PIL GIF fallback for video creation")
+                    if hasattr(self, '_fallback_frames') and self._fallback_frames:
+                        output_buffer = io.BytesIO()
+                        
+                        # Create GIF from collected frames
+                        duration = max(33, int(1000 / target_fps))  # Calculate duration from FPS
+                        
+                        if len(self._fallback_frames) == 1:
+                            # Single frame GIF
+                            self._fallback_frames[0].save(
+                                output_buffer,
+                                format='GIF',
+                                save_all=False,
+                                duration=1000,
+                                optimize=True
+                            )
+                        else:
+                            # Multi-frame GIF
+                            self._fallback_frames[0].save(
+                                output_buffer,
+                                format='GIF',
+                                save_all=True,
+                                append_images=self._fallback_frames[1:],
+                                duration=duration,
+                                loop=0,
+                                optimize=True
+                            )
+                        
+                        # Clean up fallback frames
+                        del self._fallback_frames
+                        
+                        video_bytes = output_buffer.getvalue()
+                        logger.info(f"🎬 GIF video created successfully: {len(video_bytes)} bytes")
+                        return video_bytes
+                    else:
+                        logger.error("❌ No fallback frames collected")
+                        return None
+                        
+                elif video_writer:
+                    # OpenCV video creation
+                    video_writer.release()
+                    logger.info(f"✅ MP4 video file created: {processed_count} frames processed")
                     
-                    chunk_images.append(img)
-                
-                processed_frames.extend(chunk_images)
-                
-                # Clear chunk to free memory
-                del chunk_images
-                del chunk
-            
-            # Create GIF as video alternative (supported by browsers)
-            output_buffer = io.BytesIO()
-            
-            if processed_frames:
-                # Optimize for size: reduce colors and resize if needed
-                optimized_frames = []
-                for img in processed_frames:
-                    # Resize if too large (max 800px width)
-                    if img.width > 800:
-                        ratio = 800 / img.width
-                        new_height = int(img.height * ratio)
-                        img = img.resize((800, new_height), Image.Resampling.LANCZOS)
+                    # Read the created video file as bytes
+                    if os.path.exists(temp_video_path) and os.path.getsize(temp_video_path) > 0:
+                        with open(temp_video_path, 'rb') as f:
+                            video_bytes = f.read()
+                        
+                        # Clean up temporary file
+                        os.unlink(temp_video_path)
+                        
+                        logger.info(f"🎬 MP4 video created successfully: {len(video_bytes)} bytes")
+                        return video_bytes
+                    else:
+                        logger.error("❌ Video file was not created or is empty")
+                        return None
+                else:
+                    logger.error("❌ No video writer was initialized")
+                    return None
                     
-                    # Convert to P mode for smaller GIF
-                    img = img.convert('P', palette=Image.ADAPTIVE, colors=128)
-                    optimized_frames.append(img)
-                
-                # Save as GIF
-                optimized_frames[0].save(
-                    output_buffer,
-                    format='GIF',
-                    save_all=True,
-                    append_images=optimized_frames[1:],
-                    duration=200,  # 200ms per frame = 5 FPS
-                    loop=0,
-                    optimize=True
-                )
-                
-                # Clear processed frames to free memory
-                del processed_frames
-                del optimized_frames
-            
-            return output_buffer.getvalue()
+            except Exception as video_error:
+                logger.error(f"❌ Video creation error: {video_error}")
+                # Clean up on error
+                if video_writer and video_writer != 'fallback':
+                    video_writer.release()
+                if os.path.exists(temp_video_path):
+                    os.unlink(temp_video_path)
+                # Clean up fallback frames if they exist
+                if hasattr(self, '_fallback_frames'):
+                    del self._fallback_frames
+                return None
             
         except Exception as e:
-            logger.error(f"Video creation failed: {e}")
+            logger.error(f"❌ Video creation failed: {e}")
+            import traceback
+            logger.error(f"Traceback: {traceback.format_exc()}")
             return None
+    
+    async def _rebuild_video_from_cache(self) -> bool:
+        """Build video from RAM cache frames"""
+        try:
+            if len(self.ram_cache) < 1:
+                logger.warning("⚠️ Not enough frames in RAM cache for video")
+                return False
+            
+            logger.info(f"🎬 Creating video from {len(self.ram_cache)} cached frames")
+            
+            # Convert RAM cache to frame format expected by video creation
+            frames = []
+            for i, (timestamp, webp_data) in enumerate(self.ram_cache):
+                frames.append({
+                    'webp_data': webp_data,
+                    'frame_number': i + 1
+                })
+            
+            # Create video data
+            video_data = await self._create_video_from_frames(frames)
+            
+            if video_data:
+                # Store video data in memory (since DB is not available)
+                self.cached_video_data = video_data
+                self.cached_video_frames = len(frames)
+                logger.info(f"✅ Video cached in memory: {len(frames)} frames, {len(video_data)} bytes")
+                return True
+            else:
+                logger.error("❌ Failed to create video data")
+                return False
+                
+        except Exception as e:
+            logger.error(f"❌ RAM cache video rebuild failed: {e}")
+            return False
     
     async def get_video_cache(self) -> Optional[bytes]:
         """Get cached video data"""
         try:
-            if not self.is_db_alive or not await self.check_database_health():
-                return None
-                
-            async with self.pool.acquire() as conn:
-                if not self.current_video_id:
-                    return None
+            # Try database first
+            if self.is_db_alive and await self.check_database_health():
+                async with self.pool.acquire() as conn:
+                    if not self.current_video_id:
+                        return None
+                        
+                    video_cache = await conn.fetchrow("""
+                        SELECT video_data FROM video_cache 
+                        WHERE video_id = $1 
+                        ORDER BY created_at DESC 
+                        LIMIT 1
+                    """, self.current_video_id)
                     
-                video_cache = await conn.fetchrow("""
-                    SELECT video_data FROM video_cache 
-                    WHERE video_id = $1 
-                    ORDER BY created_at DESC 
-                    LIMIT 1
-                """, self.current_video_id)
-                
-                return video_cache['video_data'] if video_cache else None
+                    return video_cache['video_data'] if video_cache else None
+            
+            # Fallback to RAM cached video
+            elif self.cached_video_data:
+                logger.info(f"📹 Returning cached video from RAM ({self.cached_video_frames} frames)")
+                return self.cached_video_data
+            
+            else:
+                logger.warning("⚠️ No video cache available in database or RAM")
+                return None
                 
         except Exception as e:
             logger.error(f"Failed to get video cache: {e}")
@@ -744,15 +882,29 @@ class DatabaseHandler:
     async def force_rebuild_video(self) -> bool:
         """Force rebuild video cache"""
         try:
-            if not self.is_db_alive or not await self.check_database_health():
+            # Check if database is available
+            if self.is_db_alive and await self.check_database_health():
+                logger.info("📀 Using database mode for video rebuild")
+                async with self.pool.acquire() as conn:
+                    await self._rebuild_video_cache(conn)
+                    return True
+            
+            # Fallback: Try to build video from RAM cache
+            elif len(self.ram_cache) >= 1:  # Allow video with just 1 frame
+                logger.info(f"💾 Building video from RAM cache ({len(self.ram_cache)} frames)")
+                success = await self._rebuild_video_from_cache()
+                if success:
+                    logger.info("✅ Video built from RAM cache successfully")
+                    return True
+                else:
+                    logger.error("❌ Failed to build video from RAM cache")
+                    return False
+            else:
+                logger.warning(f"⚠️ No frames available for video building (RAM cache: {len(self.ram_cache)})")
                 return False
                 
-            async with self.pool.acquire() as conn:
-                await self._rebuild_video_cache(conn)
-                return True
-                
         except Exception as e:
-            logger.error(f"Force video rebuild failed: {e}")
+            logger.error(f"❌ Force video rebuild failed: {e}")
             return False
     
     async def close(self):
