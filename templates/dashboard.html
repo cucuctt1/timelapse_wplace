@@ -1,784 +1,605 @@
-{% extends "base.html" %}
+{% extends 'base.html' %}
+
+{% block title %}Dashboard - Timelapse Workplace{% endblock %}
 
 {% block content %}
-<div class="row">
-    <!-- System Status Card -->
-    <div class="col-lg-8 mb-4">
-        <div class="card">
-            <div class="card-header d-flex justify-content-between align-items-center">
-                <h5 class="mb-0">
-                    <i class="fas fa-tachometer-alt me-2"></i>
-                    System Status
-                </h5>
-                <div class="auto-refresh">
-                    Auto-refresh: 10s
+<div class="container-fluid mt-4">
+    
+    <!-- Header -->
+    <div class="row mb-4">
+        <div class="col-12">
+            <h1 class="display-4">
+                <i class="fas fa-video me-3"></i>Timelapse Dashboard
+            </h1>
+            <p class="lead text-muted">
+                Monitor, control, and manage your timelapse captures
+            </p>
+        </div>
+    </div>
+    
+    <!-- Status Cards -->
+    <div class="row mb-4">
+        <!-- System Status -->
+        <div class="col-md-3">
+            <div class="card">
+                <div class="card-body stat-card">
+                    <div class="mb-2">
+                        <span class="status-indicator status-online" id="system-status"></span>
+                        <span class="stat-label">System Status</span>
+                    </div>
+                    <div class="stat-value" id="status-text">Online</div>
                 </div>
             </div>
-            <div class="card-body">
-                <div class="row">
-                    <!-- Database Status -->
-                    <div class="col-md-6 mb-3">
-                        <h6>Database Status</h6>
-                        <div class="mb-2">
-                            <span class="status-indicator" id="db-status-indicator"></span>
-                            <span id="db-status-text">Checking...</span>
-                        </div>
-                        <div class="mb-2">
-                            <small class="text-muted">Usage:</small>
-                            <div class="progress usage-bar">
-                                <div class="progress-bar" id="db-usage-bar" role="progressbar"></div>
-                            </div>
-                            <small id="db-usage-text" class="text-muted">-- MB / 1000 MB (--.--%)</small>
-                        </div>
-                        <div>
-                            <small class="text-muted">Frames: </small>
-                            <span id="db-frames-count">--</span>
-                        </div>
+        </div>
+        
+        <!-- Total Images -->
+        <div class="col-md-3">
+            <div class="card">
+                <div class="card-body stat-card">
+                    <div class="mb-2">
+                        <i class="fas fa-images text-primary me-2"></i>
+                        <span class="stat-label">Total Frames</span>
                     </div>
-                    
-                    <!-- Memory Status -->
-                    <div class="col-md-6 mb-3">
-                        <h6>System Memory</h6>
-                        <div class="mb-2">
-                            <span class="status-indicator status-online"></span>
-                            <span>Memory Usage</span>
-                        </div>
-                        <div class="mb-2">
-                            <div class="progress usage-bar">
-                                <div class="progress-bar" id="memory-usage-bar" role="progressbar"></div>
-                            </div>
-                            <small id="memory-usage-text" class="text-muted">-- MB / -- MB (--.--%)</small>
-                        </div>
-                        <div>
-                            <small class="text-muted" id="memory-limit-text">Limit: 200 MB total system</small>
-                        </div>
-                    </div>
+                    <div class="stat-value" id="total-images">0</div>
                 </div>
-                
-                <!-- Capture Status -->
-                <div class="row mt-3">
-                    <div class="col-12">
-                        <h6>Capture Status</h6>
-                        <div class="d-flex justify-content-between align-items-center">
-                            <div>
-                                <span class="status-indicator" id="capture-status-indicator"></span>
-                                <span id="capture-status-text">Stopped</span>
-                                <small class="text-muted ms-3" id="capture-info"></small>
-                            </div>
-                            <div>
-                                <button class="btn btn-success btn-sm me-2" id="start-capture-btn">
-                                    <i class="fas fa-play me-1"></i>Start
-                                </button>
-                                <button class="btn btn-danger btn-sm" id="stop-capture-btn" disabled>
-                                    <i class="fas fa-stop me-1"></i>Stop
-                                </button>
-                            </div>
-                        </div>
+            </div>
+        </div>
+        
+        <!-- Database Size -->
+        <div class="col-md-3">
+            <div class="card">
+                <div class="card-body stat-card">
+                    <div class="mb-2">
+                        <i class="fas fa-database text-success me-2"></i>
+                        <span class="stat-label">Database Size</span>
                     </div>
+                    <div class="stat-value" id="db-size">0 MB</div>
+                </div>
+            </div>
+        </div>
+        
+        <!-- RAM Usage -->
+        <div class="col-md-3">
+            <div class="card">
+                <div class="card-body stat-card">
+                    <div class="mb-2">
+                        <i class="fas fa-memory text-warning me-2"></i>
+                        <span class="stat-label">RAM Usage</span>
+                    </div>
+                    <div class="stat-value" id="ram-usage">0%</div>
                 </div>
             </div>
         </div>
     </div>
     
-    <!-- Quick Actions Card -->
-    <div class="col-lg-4 mb-4">
-        <div class="card">
-            <div class="card-header">
-                <h5 class="mb-0">
-                    <i class="fas fa-tools me-2"></i>
-                    Quick Actions
-                </h5>
-            </div>
-            <div class="card-body">
-                <div class="d-grid gap-2">
-                    <button class="btn btn-outline-primary" id="test-db-btn">
-                        <i class="fas fa-database me-2"></i>Test Database
-                    </button>
-                    <button class="btn btn-outline-warning" id="debug-capture-btn">
-                        <i class="fas fa-camera me-2"></i>Debug Capture Frame
-                    </button>
-                    <button class="btn btn-outline-info" id="rebuild-video-btn">
-                        <i class="fas fa-video me-2"></i>Rebuild Video
-                    </button>
-                    <button class="btn btn-outline-success" id="download-video-btn">
-                        <i class="fas fa-download me-2"></i>Download Video
-                    </button>
-                    <hr>
-                    <button class="btn btn-outline-danger" id="wipe-db-btn">
-                        <i class="fas fa-trash me-2"></i>Wipe Database
-                    </button>
-                </div>
-            </div>
-        </div>
-    </div>
-</div>
-
-<div class="row">
-    <!-- Video Preview Card -->
-    <div class="col-lg-6 mb-4">
-        <div class="card">
-            <div class="card-header d-flex justify-content-between align-items-center">
-                <h5 class="mb-0">
+    <!-- Main Content -->
+    <div class="row">
+        
+        <!-- Left Column: Preview & Info -->
+        <div class="col-lg-8">
+            
+            <!-- Video Preview -->
+            <div class="card mb-4">
+                <div class="card-header">
                     <i class="fas fa-play-circle me-2"></i>
-                    Video Preview
-                </h5>
-                <small class="text-muted">Updates every 50 frames</small>
-            </div>
-            <div class="card-body">
-                <div class="preview-container text-center">
-                    <div id="video-preview-container">
-                        <p class="text-muted">
-                            <i class="fas fa-video fa-3x mb-3"></i><br>
-                            No preview available<br>
-                            <small>Start capturing to generate preview</small>
-                        </p>
-                    </div>
-                </div>
-                <div class="mt-3 text-center">
-                    <button class="btn btn-primary btn-sm" id="refresh-preview-btn">
-                        <i class="fas fa-refresh me-1"></i>Refresh Preview
+                    <strong>Live Preview</strong>
+                    <span class="badge bg-success ms-2">Cache Video</span>
+                    <button class="btn btn-sm btn-success float-end" id="download-preview-btn" style="display: none;">
+                        <i class="fas fa-download me-1"></i>Download Preview
                     </button>
                 </div>
-            </div>
-        </div>
-    </div>
-    
-    <!-- Latest Frame Card -->
-    <div class="col-lg-6 mb-4">
-        <div class="card">
-            <div class="card-header d-flex justify-content-between align-items-center">
-                <h5 class="mb-0">
-                    <i class="fas fa-camera me-2"></i>
-                    Latest Frame
-                </h5>
-                <button class="btn btn-outline-secondary btn-sm" id="capture-frame-btn">
-                    <i class="fas fa-camera me-1"></i>Capture Now
-                </button>
-            </div>
-            <div class="card-body">
-                <div class="text-center">
-                    <div id="latest-frame-container">
-                        <p class="text-muted">
-                            <i class="fas fa-camera fa-3x mb-3"></i><br>
-                            No frame captured yet<br>
-                            <small>Click "Capture Now" to get current frame</small>
-                        </p>
+                <div class="card-body">
+                    <div class="video-container" id="preview-container">
+                        <video id="preview-video" controls loop autoplay muted>
+                            <source id="preview-source" src="" type="video/mp4">
+                            Your browser does not support video playback.
+                        </video>
+                    </div>
+                    <div class="mt-3 text-center text-muted" id="preview-info">
+                        Loading preview...
                     </div>
                 </div>
             </div>
-        </div>
-    </div>
-</div>
-
-<div class="row">
-    <!-- Process Tracking Card -->
-    <div class="col-lg-6 mb-4">
-        <div class="card">
-            <div class="card-header">
-                <h5 class="mb-0">
+            
+            <!-- Latest Frame -->
+            <div class="card mb-4">
+                <div class="card-header">
+                    <i class="fas fa-image me-2"></i>
+                    <strong>Latest Captured Frame</strong>
+                    <button class="btn btn-sm btn-success float-end" id="download-frame-btn">
+                        <i class="fas fa-download me-1"></i>Download
+                    </button>
+                </div>
+                <div class="card-body">
+                    <div class="text-center">
+                        <img id="latest-frame-img" src="" alt="Latest Frame" class="img-fluid rounded" style="max-height: 400px; display: none;">
+                        <div id="frame-loading" class="text-muted">
+                            <i class="fas fa-spinner fa-spin me-2"></i>Loading latest frame...
+                        </div>
+                    </div>
+                    <div class="mt-3 text-center text-muted" id="frame-info">
+                        No frame captured yet
+                    </div>
+                </div>
+            </div>
+            
+            <!-- Next Capture Timer -->
+            <div class="card mb-4">
+                <div class="card-header">
+                    <i class="fas fa-clock me-2"></i>
+                    <strong>Next Capture</strong>
+                </div>
+                <div class="card-body text-center">
+                    <div class="countdown" id="countdown-timer">--:--:--</div>
+                    <div class="mt-2 text-muted">
+                        Time until next automatic capture
+                    </div>
+                    <div class="mt-3">
+                        <button class="btn btn-primary btn-action" id="capture-now-btn">
+                            <i class="fas fa-camera me-2"></i>Capture Now
+                        </button>
+                    </div>
+                </div>
+            </div>
+            
+            <!-- Resource Usage -->
+            <div class="card">
+                <div class="card-header">
                     <i class="fas fa-chart-line me-2"></i>
-                    Process Tracking
-                </h5>
-            </div>
-            <div class="card-body">
-                <div id="comparison-container">
-                    <div class="comparison-container">
-                        <div class="text-center text-muted">
-                            <i class="fas fa-chart-area fa-3x mb-3"></i><br>
-                            Process tracking disabled<br>
-                            <small>Configure REF_IMAGE_LINK in .env</small>
-                        </div>
-                    </div>
+                    <strong>Resource Usage</strong>
                 </div>
-                <div class="mt-3" id="comparison-stats" style="display: none;">
-                    <div class="row text-center">
-                        <div class="col-4">
-                            <div class="h4 mb-0" id="change-percentage">--%</div>
-                            <small class="text-muted">Changed</small>
-                        </div>
-                        <div class="col-4">
-                            <div class="h6 mb-0" id="changed-pixels">--</div>
-                            <small class="text-muted">Pixels</small>
-                        </div>
-                        <div class="col-4">
-                            <div class="h6 mb-0" id="total-pixels">--</div>
-                            <small class="text-muted">Total</small>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-    
-    <!-- System Information Card -->
-    <div class="col-lg-6 mb-4">
-        <div class="card">
-            <div class="card-header">
-                <h5 class="mb-0">
-                    <i class="fas fa-info-circle me-2"></i>
-                    System Information
-                </h5>
-            </div>
-            <div class="card-body">
-                <div id="system-info">
-                    <div class="info-row d-flex justify-content-between">
-                        <span>Current Frames:</span>
-                        <span id="info-frames">--</span>
-                    </div>
-                    <div class="info-row d-flex justify-content-between">
-                        <span>Storage Mode:</span>
-                        <span id="info-storage">--</span>
-                    </div>
-                    <div class="info-row d-flex justify-content-between">
-                        <span>Last Capture:</span>
-                        <span id="info-last-capture">--</span>
-                    </div>
-                    <div class="info-row d-flex justify-content-between">
-                        <span>Interval:</span>
-                        <span id="info-interval">--</span>
-                    </div>
-                    <div class="info-row d-flex justify-content-between">
-                        <span>System Uptime:</span>
-                        <span id="info-uptime">--</span>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-</div>
-
-<!-- Application Logs Card -->
-<div class="row">
-    <div class="col-12 mb-4">
-        <div class="card">
-            <div class="card-header d-flex justify-content-between align-items-center">
-                <h5 class="mb-0">
-                    <i class="fas fa-terminal me-2"></i>
-                    Application Logs
-                    <small class="text-muted ms-2" id="debug-indicator"></small>
-                </h5>
-                <div>
-                    <button class="btn btn-outline-secondary btn-sm me-2" id="refresh-logs-btn">
-                        <i class="fas fa-refresh me-1"></i>Refresh
-                    </button>
-                    <button class="btn btn-outline-danger btn-sm" id="clear-logs-btn">
-                        <i class="fas fa-trash me-1"></i>Clear
-                    </button>
-                </div>
-            </div>
-            <div class="card-body p-0">
-                <div id="logs-container" style="height: 300px; overflow-y: auto; background-color: #f8f9fa; font-family: 'Courier New', monospace; font-size: 12px;">
-                    <div class="p-3 text-muted text-center">
-                        <i class="fas fa-spinner fa-spin me-2"></i>Loading logs...
-                    </div>
-                </div>
-            </div>
-            <div class="card-footer">
-                <small class="text-muted">
-                    <i class="fas fa-info-circle me-1"></i>
-                    Auto-refresh every 5 seconds • Last 100 entries shown
-                </small>
-            </div>
-        </div>
-    </div>
-</div>
-
-<!-- Database Wipe Modal -->
-<div class="modal fade" id="wipeModal" tabindex="-1">
-    <div class="modal-dialog">
-        <div class="modal-content">
-            <div class="modal-header bg-danger text-white">
-                <h5 class="modal-title">
-                    <i class="fas fa-exclamation-triangle me-2"></i>
-                    Wipe Database
-                </h5>
-                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
-            </div>
-            <div class="modal-body">
-                <div class="alert alert-danger">
-                    <strong>Warning!</strong> This action will permanently delete all frames, videos, and data from the database.
-                    This action cannot be undone.
-                </div>
-                
-                <form id="wipe-form">
+                <div class="card-body">
                     <div class="mb-3">
-                        <label for="wipe-password" class="form-label">Enter wipe password:</label>
-                        <input type="password" class="form-control" id="wipe-password" required>
-                    </div>
-                    
-                    <div class="form-check">
-                        <input type="checkbox" class="form-check-input" id="wipe-confirm" required>
-                        <label class="form-check-label" for="wipe-confirm">
-                            I understand this will permanently delete all data
-                        </label>
-                    </div>
-                </form>
-            </div>
-            <div class="modal-footer">
-                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
-                <button type="button" class="btn btn-danger" id="confirm-wipe-btn" disabled>
-                    <i class="fas fa-trash me-1"></i>Wipe Database
-                </button>
-            </div>
-        </div>
-    </div>
-</div>
-{% endblock %}
-
-{% block scripts %}
-<script>
-$(document).ready(function() {
-    let statusUpdateInterval;
-    let startTime = Date.now();
-    
-    // Initialize
-    updateStatus();
-    updateProcessTracking();
-    
-    // Auto-refresh status every 10 seconds
-    statusUpdateInterval = setInterval(updateStatus, 10000);
-    
-    // Update system uptime every second
-    setInterval(updateUptime, 1000);
-    
-    function updateStatus() {
-        $.get('/api/status')
-            .done(function(data) {
-                updateDatabaseStatus(data.database);
-                updateMemoryStatus(data.memory);
-                updateCaptureStatus(data);
-                updateSystemInfo(data);
-                updateLastUpdate();
-            })
-            .fail(function() {
-                showAlert('Failed to update system status', 'warning');
-            });
-    }
-    
-    function updateDatabaseStatus(db) {
-        const indicator = $('#db-status-indicator');
-        const text = $('#db-status-text');
-        const bar = $('#db-usage-bar');
-        const usageText = $('#db-usage-text');
-        const framesCount = $('#db-frames-count');
-        
-        indicator.removeClass().addClass('status-indicator');
-        
-        if (db.connected) {
-            indicator.addClass('status-online');
-            text.text('Connected (' + db.storage_mode + ')');
-            
-            const percentage = Math.round(db.usage_percentage * 10) / 10;
-            bar.css('width', percentage + '%')
-               .removeClass()
-               .addClass('progress-bar ' + getStatusClass(percentage));
-            
-            usageText.text(`${db.usage_mb} MB / ${db.max_mb} MB (${percentage}%)`);
-            framesCount.text(db.frames_count);
-        } else {
-            indicator.addClass('status-offline');
-            text.text('Disconnected (cache mode)');
-            bar.css('width', '0%').removeClass().addClass('progress-bar bg-secondary');
-            usageText.text('-- MB / 1000 MB (--%)');
-            framesCount.text('--');
-        }
-    }
-    
-    function updateMemoryStatus(memory) {
-        const bar = $('#memory-usage-bar');
-        const text = $('#memory-usage-text');
-        const limitText = $('#memory-limit-text');
-        
-        const percentage = Math.round(memory.percentage * 10) / 10;
-        bar.css('width', percentage + '%')
-           .removeClass()
-           .addClass('progress-bar ' + getStatusClass(percentage));
-        
-        text.text(`${memory.used_mb} MB / ${memory.total_mb} MB (${percentage}%)`);
-        
-        // Update limit text based on debug mode
-        if (memory.limits_disabled) {
-            limitText.html('<span class="debug-badge me-1">DEBUG</span>RAM limits disabled');
-        } else {
-            limitText.text('Limit: 200 MB total system');
-        }
-    }
-    
-    function updateCaptureStatus(data) {
-        const indicator = $('#capture-status-indicator');
-        const text = $('#capture-status-text');
-        const info = $('#capture-info');
-        const startBtn = $('#start-capture-btn');
-        const stopBtn = $('#stop-capture-btn');
-        
-        indicator.removeClass().addClass('status-indicator');
-        
-        if (data.capturing) {
-            indicator.addClass('status-online');
-            text.text('Active');
-            info.text('Capturing frames...');
-            startBtn.prop('disabled', true);
-            stopBtn.prop('disabled', false);
-        } else {
-            indicator.addClass('status-offline');
-            text.text('Stopped');
-            info.text('Ready to start');
-            startBtn.prop('disabled', false);
-            stopBtn.prop('disabled', true);
-        }
-    }
-    
-    function updateSystemInfo(data) {
-        $('#info-frames').text(data.database ? data.database.frames_count : '--');
-        $('#info-storage').text(data.database ? data.database.storage_mode : '--');
-        $('#info-last-capture').text(data.video_info ? 
-            new Date(data.video_info.created_at || data.timestamp).toLocaleString() : '--');
-        $('#info-interval').text('60 seconds'); // From env
-    }
-    
-    function updateUptime() {
-        const uptime = Math.floor((Date.now() - startTime) / 1000);
-        const hours = Math.floor(uptime / 3600);
-        const minutes = Math.floor((uptime % 3600) / 60);
-        const seconds = uptime % 60;
-        
-        $('#info-uptime').text(`${hours}h ${minutes}m ${seconds}s`);
-    }
-    
-    function updateProcessTracking() {
-        $.get('/api/comparison')
-            .done(function(data) {
-                if (data.enabled) {
-                    $('#comparison-stats').show();
-                    $('#change-percentage').text(data.change_percentage + '%');
-                    $('#changed-pixels').text(data.changed_pixels.toLocaleString());
-                    $('#total-pixels').text(data.total_pixels.toLocaleString());
-                    
-                    $('#comparison-container .comparison-container').html(`
-                        <div class="text-center">
-                            <div class="h2 mb-2">${data.change_percentage}%</div>
-                            <div class="text-muted">Scene Changed</div>
-                            <small class="text-muted d-block mt-2">
-                                ${data.changed_pixels.toLocaleString()} of ${data.total_pixels.toLocaleString()} pixels
-                            </small>
+                        <div class="d-flex justify-content-between mb-2">
+                            <span>RAM Usage</span>
+                            <span id="ram-percent">0%</span>
                         </div>
-                    `);
-                }
-            })
-            .fail(function() {
-                // Process tracking not available
-            });
-    }
-    
-    // Event handlers
-    $('#start-capture-btn').click(function() {
-        $.post('/api/capture/start')
-            .done(function(data) {
-                showAlert('Capture started successfully', 'success');
-                updateStatus();
-            })
-            .fail(function(xhr) {
-                showAlert('Failed to start capture: ' + JSON.parse(xhr.responseText).error, 'danger');
-            });
-    });
-    
-    $('#stop-capture-btn').click(function() {
-        $.post('/api/capture/stop')
-            .done(function(data) {
-                showAlert('Capture stopped', 'info');
-                updateStatus();
-            })
-            .fail(function(xhr) {
-                showAlert('Failed to stop capture: ' + JSON.parse(xhr.responseText).error, 'danger');
-            });
-    });
-    
-    $('#test-db-btn').click(function() {
-        const btn = $(this);
-        btn.prop('disabled', true).html('<i class="fas fa-spinner fa-spin me-2"></i>Testing...');
-        
-        $.post('/api/database/test')
-            .done(function(data) {
-                const message = `${data.message} (${data.latency_ms}ms)`;
-                showAlert(message, data.connected ? 'success' : 'warning');
-            })
-            .fail(function(xhr) {
-                showAlert('Database test failed', 'danger');
-            })
-            .always(function() {
-                btn.prop('disabled', false).html('<i class="fas fa-database me-2"></i>Test Database');
-            });
-    });
-    
-    $('#debug-capture-btn').click(function() {
-        const btn = $(this);
-        
-        // Disable all capture-related buttons during operation
-        disableCaptureButtons(true);
-        btn.html('<i class="fas fa-spinner fa-spin me-2"></i>Capturing...');
-        
-        $.post('/api/capture/debug')
-            .done(function(data) {
-                if (data.success) {
-                    showAlert(`Debug frame captured successfully! Resolution: ${data.resolution}, Size: ${data.size_mb}MB`, 'success');
-                    updateStatus(); // Refresh status to show new frame count
-                    loadVideoPreview(); // Refresh preview
-                } else {
-                    showAlert('Debug frame capture failed', 'warning');
-                }
-            })
-            .fail(function(xhr) {
-                const error = xhr.responseJSON ? xhr.responseJSON.error : 'Debug capture failed';
-                showAlert(error, 'danger');
-            })
-            .always(function() {
-                disableCaptureButtons(false);
-                btn.html('<i class="fas fa-camera me-2"></i>Debug Capture Frame');
-            });
-    });
-    
-    $('#rebuild-video-btn').click(function() {
-        const btn = $(this);
-        
-        // Disable all video-related buttons during rebuild
-        disableVideoButtons(true);
-        btn.html('<i class="fas fa-spinner fa-spin me-2"></i>Rebuilding...');
-        
-        $.post('/api/video/rebuild')
-            .done(function(data) {
-                showAlert(data.message + (data.target_fps ? ` (${data.target_fps} FPS)` : ''), data.success ? 'success' : 'warning');
-                if (data.success) {
-                    loadVideoPreview();
-                }
-            })
-            .fail(function(xhr) {
-                showAlert('Video rebuild failed', 'danger');
-            })
-            .always(function() {
-                disableVideoButtons(false);
-                btn.html('<i class="fas fa-video me-2"></i>Rebuild Video');
-            });
-    });
-    
-    $('#download-video-btn').click(function() {
-        window.open('/api/video/download', '_blank');
-    });
-    
-    $('#refresh-preview-btn').click(function() {
-        loadVideoPreview();
-    });
-    
-    $('#capture-frame-btn').click(function() {
-        const btn = $(this);
-        btn.prop('disabled', true).html('<i class="fas fa-spinner fa-spin me-1"></i>Capturing...');
-        
-        $.get('/api/frame/latest')
-            .done(function(data) {
-                $('#latest-frame-container').html(`
-                    <img src="${data.image}" class="frame-display" alt="Latest frame">
-                    <div class="mt-2">
-                        <small class="text-muted">
-                            Captured: ${new Date(data.timestamp).toLocaleString()}<br>
-                            Size: ${data.size.width}x${data.size.height}
-                        </small>
+                        <div class="usage-bar">
+                            <div class="progress-bar bg-warning" role="progressbar" id="ram-bar" style="width: 0%"></div>
+                        </div>
                     </div>
-                `);
-                showAlert('Frame captured successfully', 'success');
-            })
-            .fail(function(xhr) {
-                showAlert('Failed to capture frame', 'danger');
-            })
-            .always(function() {
-                btn.prop('disabled', false).html('<i class="fas fa-camera me-1"></i>Capture Now');
-            });
-    });
-    
-    function loadVideoPreview() {
-        $('#video-preview-container').html(`
-            <div class="text-center">
-                <div class="spinner-border" role="status">
-                    <span class="visually-hidden">Loading...</span>
+                    
+                    <div class="mb-3">
+                        <div class="d-flex justify-content-between mb-2">
+                            <span>Rate Limit Usage</span>
+                            <span id="rate-percent">0/10</span>
+                        </div>
+                        <div class="usage-bar">
+                            <div class="progress-bar bg-info" role="progressbar" id="rate-bar" style="width: 0%"></div>
+                        </div>
+                    </div>
+                    
+                    <div class="row text-center mt-4">
+                        <div class="col-4">
+                            <div class="text-muted small">Available RAM</div>
+                            <div class="fw-bold" id="available-ram">0 MB</div>
+                        </div>
+                        <div class="col-4">
+                            <div class="text-muted small">Captures</div>
+                            <div class="fw-bold" id="capture-count">0</div>
+                        </div>
+                        <div class="col-4">
+                            <div class="text-muted small">Cache Builds</div>
+                            <div class="fw-bold" id="cache-builds">0</div>
+                        </div>
+                    </div>
                 </div>
-                <p class="mt-2">Loading preview...</p>
             </div>
-        `);
+            
+        </div>
         
-        const img = new Image();
-        img.onload = function() {
-            $('#video-preview-container').html(`
-                <img src="/api/video/preview?t=${Date.now()}" class="img-fluid" alt="Video preview">
-            `);
-        };
-        img.onerror = function() {
-            $('#video-preview-container').html(`
-                <p class="text-muted">
-                    <i class="fas fa-exclamation-triangle fa-2x mb-3"></i><br>
-                    Preview not available<br>
-                    <small>Need at least 2 frames to generate preview</small>
-                </p>
-            `);
-        };
-        img.src = '/api/video/preview?t=' + Date.now();
-    }
-    
-    // Database wipe modal
-    $('#wipe-db-btn').click(function() {
-        $('#wipeModal').modal('show');
-    });
-    
-    $('#wipe-password, #wipe-confirm').on('input change', function() {
-        const hasPassword = $('#wipe-password').val().length > 0;
-        const isConfirmed = $('#wipe-confirm').is(':checked');
-        $('#confirm-wipe-btn').prop('disabled', !(hasPassword && isConfirmed));
-    });
-    
-    $('#confirm-wipe-btn').click(function() {
-        const password = $('#wipe-password').val();
-        const confirm = $('#wipe-confirm').is(':checked');
-        
-        $.ajax({
-            url: '/api/database/wipe',
-            method: 'POST',
-            contentType: 'application/json',
-            data: JSON.stringify({ password: password, confirm: confirm }),
-            success: function(data) {
-                $('#wipeModal').modal('hide');
-                showAlert('Database wiped successfully', 'success');
-                updateStatus();
-                $('#wipe-password').val('');
-                $('#wipe-confirm').prop('checked', false);
-            },
-            error: function(xhr) {
-                const error = JSON.parse(xhr.responseText).error;
-                showAlert('Wipe failed: ' + error, 'danger');
-            }
-        });
-    });
-    
-    // Load initial preview
-    setTimeout(loadVideoPreview, 2000);
-    
-    // Update process tracking every 30 seconds
-    setInterval(updateProcessTracking, 30000);
-    
-    // Load initial logs and set up auto-refresh
-    updateLogs();
-    setInterval(updateLogs, 5000);  // Refresh logs every 5 seconds
-    
-    function updateLogs() {
-        $.get('/api/logs')
-            .done(function(data) {
-                displayLogs(data.logs);
-                updateDebugIndicator(data.debug_mode, data.auto_capture);
-            })
-            .fail(function() {
-                $('#logs-container').html(`
-                    <div class="p-3 text-danger text-center">
-                        <i class="fas fa-exclamation-triangle me-2"></i>Failed to load logs
+        <!-- Right Column: Controls & Videos -->
+        <div class="col-lg-4">
+            
+            <!-- Scheduler Controls -->
+            <div class="card mb-4">
+                <div class="card-header">
+                    <i class="fas fa-cog me-2"></i>
+                    <strong>Scheduler Controls</strong>
+                </div>
+                <div class="card-body">
+                    <div class="d-grid gap-2">
+                        <button class="btn btn-success btn-action" id="start-scheduler-btn">
+                            <i class="fas fa-play me-2"></i>Start Scheduler
+                        </button>
+                        <button class="btn btn-danger btn-action" id="stop-scheduler-btn">
+                            <i class="fas fa-stop me-2"></i>Stop Scheduler
+                        </button>
+                        <hr>
+                        <button class="btn btn-info btn-action" id="rebuild-video-btn">
+                            <i class="fas fa-hammer me-2"></i>Rebuild Complete Video
+                        </button>
                     </div>
-                `);
-            });
-    }
-    
-    function displayLogs(logs) {
-        const container = $('#logs-container');
-        
-        if (!logs || logs.length === 0) {
-            container.html(`
-                <div class="p-3 text-muted text-center">
-                    <i class="fas fa-info-circle me-2"></i>No logs available
+                    <div class="mt-3">
+                        <div id="action-status" class="alert alert-info d-none" role="alert"></div>
+                    </div>
                 </div>
-            `);
-            return;
-        }
-        
-        let html = '';
-        // Show logs in reverse order (newest first)
-        logs.slice().reverse().forEach(function(log) {
-            html += `
-                <div class="log-entry">
-                    <span class="log-timestamp">[${log.timestamp}]</span>
-                    <span class="log-level-${log.level}">[${log.level}]</span>
-                    <span class="log-message">${escapeHtml(log.message)}</span>
-                    ${log.module ? `<small class="text-muted ms-2">(${log.module})</small>` : ''}
+            </div>
+            
+            <!-- Built Videos -->
+            <div class="card">
+                <div class="card-header">
+                    <i class="fas fa-film me-2"></i>
+                    <strong>Built Videos</strong>
+                    <button class="btn btn-sm btn-primary float-end" id="refresh-videos-btn">
+                        <i class="fas fa-sync-alt"></i>
+                    </button>
                 </div>
-            `;
-        });
+                <div class="card-body" style="max-height: 400px; overflow-y: auto;">
+                    <div id="videos-list">
+                        <div class="text-center text-muted py-4">
+                            <i class="fas fa-spinner fa-spin fa-2x mb-3"></i>
+                            <div>Loading videos...</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            
+        </div>
         
-        container.html(html);
-        
-        // Auto-scroll to bottom (newest logs)
-        container.scrollTop(0);
-    }
+    </div>
     
-    function updateDebugIndicator(debugMode, autoCapture) {
-        const indicator = $('#debug-indicator');
+</div>
+
+<script>
+// Global state
+let statusInterval = null;
+let countdownInterval = null;
+let nextCaptureTime = null;
+
+// Initialize
+document.addEventListener('DOMContentLoaded', function() {
+    console.log('Dashboard initialized');
+    
+    // Load initial data
+    updateStatus();
+    loadPreview();
+    loadLatestFrame();
+    loadVideos();
+    
+    // Start auto-refresh
+    statusInterval = setInterval(updateStatus, 2000);  // Every 2 seconds
+    setInterval(loadLatestFrame, 5000);  // Refresh frame every 5 seconds
+    
+    // Event listeners
+    document.getElementById('capture-now-btn').addEventListener('click', captureNow);
+    document.getElementById('start-scheduler-btn').addEventListener('click', startScheduler);
+    document.getElementById('stop-scheduler-btn').addEventListener('click', stopScheduler);
+    document.getElementById('rebuild-video-btn').addEventListener('click', rebuildVideo);
+    document.getElementById('refresh-videos-btn').addEventListener('click', loadVideos);
+    document.getElementById('download-frame-btn').addEventListener('click', downloadFrame);
+    document.getElementById('download-preview-btn').addEventListener('click', downloadPreview);
+});
+
+// Update system status
+async function updateStatus() {
+    try {
+        const response = await fetch('/api/status');
+        const data = await response.json();
         
-        if (debugMode) {
-            let badges = '<span class="debug-badge">DEBUG</span>';
-            if (autoCapture) {
-                badges += ' <span class="debug-badge">AUTO-CAPTURE</span>';
-            }
-            indicator.html(badges);
+        // Update status indicator
+        if (data.status === 'online') {
+            document.getElementById('system-status').className = 'status-indicator status-online';
+            document.getElementById('status-text').textContent = 'Online';
         } else {
-            indicator.empty();
-        }
-    }
-    
-    function escapeHtml(unsafe) {
-        return unsafe
-            .replace(/&/g, "&amp;")
-            .replace(/</g, "&lt;")
-            .replace(/>/g, "&gt;")
-            .replace(/"/g, "&quot;")
-            .replace(/'/g, "&#039;");
-    }
-    
-    // Log controls
-    $('#refresh-logs-btn').click(function() {
-        const btn = $(this);
-        btn.prop('disabled', true).html('<i class="fas fa-spinner fa-spin me-1"></i>Refreshing...');
-        
-        updateLogs();
-        
-        setTimeout(function() {
-            btn.prop('disabled', false).html('<i class="fas fa-refresh me-1"></i>Refresh');
-        }, 1000);
-    });
-    
-    $('#clear-logs-btn').click(function() {
-        if (!confirm('Are you sure you want to clear all logs?')) {
-            return;
+            document.getElementById('system-status').className = 'status-indicator status-offline';
+            document.getElementById('status-text').textContent = 'Offline';
         }
         
-        const btn = $(this);
-        btn.prop('disabled', true).html('<i class="fas fa-spinner fa-spin me-1"></i>Clearing...');
+        // Update database stats
+        if (data.database) {
+            document.getElementById('total-images').textContent = data.database.total_images || 0;
+            document.getElementById('db-size').textContent = (data.database.total_size_mb || 0).toFixed(2) + ' MB';
+        }
         
-        $.post('/api/logs/clear')
-            .done(function(data) {
-                showAlert('Logs cleared successfully', 'success');
-                updateLogs();
-            })
-            .fail(function(xhr) {
-                showAlert('Failed to clear logs', 'danger');
-            })
-            .always(function() {
-                btn.prop('disabled', false).html('<i class="fas fa-trash me-1"></i>Clear');
+        // Update resource stats
+        if (data.resources) {
+            const ramPercent = data.resources.ram_usage_percent || 0;
+            document.getElementById('ram-usage').textContent = ramPercent.toFixed(1) + '%';
+            document.getElementById('ram-percent').textContent = ramPercent.toFixed(1) + '%';
+            document.getElementById('ram-bar').style.width = ramPercent + '%';
+            
+            const availableRam = data.resources.available_ram_mb || 0;
+            document.getElementById('available-ram').textContent = availableRam.toFixed(0) + ' MB';
+            
+            if (data.resources.rate_limit) {
+                const current = data.resources.rate_limit.current_calls || 0;
+                const max = data.resources.rate_limit.max_calls || 10;
+                const ratePercent = (current / max) * 100;
+                document.getElementById('rate-percent').textContent = `${current}/${max}`;
+                document.getElementById('rate-bar').style.width = ratePercent + '%';
+            }
+        }
+        
+        // Update job stats
+        if (data.jobs) {
+            if (data.jobs.capture) {
+                document.getElementById('capture-count').textContent = data.jobs.capture.capture_count || 0;
+            }
+            if (data.jobs.cache) {
+                document.getElementById('cache-builds').textContent = data.jobs.cache.cache_builds || 0;
+            }
+        }
+        
+        // Update countdown
+        if (data.next_capture_seconds !== null && data.next_capture_seconds !== undefined) {
+            nextCaptureTime = data.next_capture_seconds;
+            updateCountdown();
+            
+            // Start countdown if not already running
+            if (!countdownInterval) {
+                countdownInterval = setInterval(updateCountdown, 1000);
+            }
+        }
+        
+    } catch (error) {
+        console.error('Error updating status:', error);
+        document.getElementById('system-status').className = 'status-indicator status-offline';
+        document.getElementById('status-text').textContent = 'Error';
+    }
+}
+
+// Update countdown timer
+function updateCountdown() {
+    if (nextCaptureTime === null || nextCaptureTime === undefined) {
+        document.getElementById('countdown-timer').textContent = '--:--:--';
+        return;
+    }
+    
+    const hours = Math.floor(nextCaptureTime / 3600);
+    const minutes = Math.floor((nextCaptureTime % 3600) / 60);
+    const seconds = Math.floor(nextCaptureTime % 60);
+    
+    const formatted = `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+    document.getElementById('countdown-timer').textContent = formatted;
+    
+    // Decrement
+    if (nextCaptureTime > 0) {
+        nextCaptureTime--;
+    } else {
+        nextCaptureTime = 0;
+    }
+}
+
+// Load video preview
+let previewVideoId = null;
+async function loadPreview() {
+    try {
+        const response = await fetch('/api/preview');
+        const data = await response.json();
+        
+        if (data.url) {
+            previewVideoId = data.id;
+            const video = document.getElementById('preview-video');
+            const source = document.getElementById('preview-source');
+            const downloadBtn = document.getElementById('download-preview-btn');
+            
+            source.src = data.url;
+            video.load();
+            downloadBtn.style.display = 'inline-block';
+
+            const infoParts = [];
+            const frameCount = parseInt(data.frame_count || 0, 10);
+            if (!Number.isNaN(frameCount) && frameCount > 0) {
+                infoParts.push(`${frameCount} frame${frameCount === 1 ? '' : 's'}`);
+            }
+
+            if (typeof data.duration_seconds === 'number' && data.duration_seconds > 0) {
+                infoParts.push(`${data.duration_seconds.toFixed(1)}s`);
+            }
+
+            if (data.width && data.height) {
+                infoParts.push(`${data.width}×${data.height}`);
+            }
+
+            const sizeMb = typeof data.size_mb === 'number' ? data.size_mb : parseFloat(data.size_mb || 0);
+            if (!Number.isNaN(sizeMb) && sizeMb >= 0) {
+                infoParts.push(`${sizeMb.toFixed(2)} MB`);
+            }
+
+            document.getElementById('preview-info').textContent = infoParts.join(' • ') || 'Preview ready';
+
+            video.play().catch(err => console.debug('Preview autoplay skipped:', err));
+        } else {
+            document.getElementById('preview-info').textContent = 'No preview available';
+            document.getElementById('download-preview-btn').style.display = 'none';
+        }
+    } catch (error) {
+        console.error('Error loading preview:', error);
+        document.getElementById('preview-info').textContent = 'Error loading preview';
+    }
+}
+
+// Download preview video
+function downloadPreview() {
+    if (previewVideoId) {
+        window.location.href = `/api/video/cache/download/${previewVideoId}`;
+        showStatus('Downloading preview video...', 'success');
+    } else {
+        showStatus('No preview video to download', 'warning');
+    }
+}
+
+// Load latest frame
+let latestFrameId = null;
+async function loadLatestFrame() {
+    try {
+        const response = await fetch('/api/latest-frame');
+        const data = await response.json();
+        
+        if (data.url) {
+            latestFrameId = data.id;
+            const img = document.getElementById('latest-frame-img');
+            const loading = document.getElementById('frame-loading');
+            
+            img.src = data.url;
+            img.style.display = 'block';
+            loading.style.display = 'none';
+            
+            const capturedAt = data.captured_at ? new Date(data.captured_at).toLocaleString() : 'Unknown';
+            document.getElementById('frame-info').textContent = 
+                `Captured: ${capturedAt} • ${data.width}x${data.height} • ${data.size_kb} KB`;
+        } else {
+            document.getElementById('frame-info').textContent = 'No frame available';
+        }
+    } catch (error) {
+        console.error('Error loading latest frame:', error);
+        document.getElementById('frame-loading').style.display = 'none';
+        document.getElementById('frame-info').textContent = 'Error loading frame';
+    }
+}
+
+// Download latest frame
+function downloadFrame() {
+    if (latestFrameId) {
+        window.location.href = `/api/frame/download/${latestFrameId}`;
+        showStatus('Downloading frame...', 'success');
+    } else {
+        showStatus('No frame to download', 'warning');
+    }
+}
+
+// Load built videos list
+async function loadVideos() {
+    const container = document.getElementById('videos-list');
+    container.innerHTML = '<div class="text-center"><i class="fas fa-spinner fa-spin"></i> Loading...</div>';
+    
+    try {
+        const response = await fetch('/api/videos/built');
+        const data = await response.json();
+        
+        if (data.videos && data.videos.length > 0) {
+            container.innerHTML = '';
+            data.videos.forEach(video => {
+                const item = document.createElement('div');
+                item.className = 'video-list-item';
+                item.innerHTML = `
+                    <div class="d-flex justify-content-between align-items-center">
+                        <div>
+                            <div class="fw-bold">${video.name}</div>
+                            <div class="small text-muted">
+                                ${video.frame_count} frames • ${video.size_mb} MB
+                            </div>
+                        </div>
+                        <div>
+                            <a href="${video.download_url}" class="btn btn-sm btn-primary" download>
+                                <i class="fas fa-download"></i>
+                            </a>
+                        </div>
+                    </div>
+                `;
+                container.appendChild(item);
             });
-    });
+        } else {
+            container.innerHTML = '<div class="text-center text-muted py-4">No videos available</div>';
+        }
+    } catch (error) {
+        console.error('Error loading videos:', error);
+        container.innerHTML = '<div class="text-center text-danger py-4">Error loading videos</div>';
+    }
+}
+
+// Trigger manual capture
+async function captureNow() {
+    showStatus('info', 'Triggering capture...');
     
-    // Button state management functions
-    function disableCaptureButtons(disable) {
-        $('#debug-capture-btn, #capture-frame-btn').prop('disabled', disable);
+    try {
+        const response = await fetch('/api/capture/manual', { method: 'POST' });
+        const data = await response.json();
+        
+        if (response.ok) {
+            showStatus('success', 'Capture queued successfully!');
+            setTimeout(() => {
+                loadPreview();
+                updateStatus();
+            }, 2000);
+        } else {
+            showStatus('danger', 'Error: ' + (data.error || 'Unknown error'));
+        }
+    } catch (error) {
+        showStatus('danger', 'Error triggering capture: ' + error.message);
+    }
+}
+
+// Start scheduler
+async function startScheduler() {
+    showStatus('info', 'Starting scheduler...');
+    
+    try {
+        const response = await fetch('/api/scheduler/start', { method: 'POST' });
+        const data = await response.json();
+        
+        if (response.ok) {
+            showStatus('success', 'Scheduler started successfully!');
+        } else {
+            showStatus('danger', 'Error: ' + (data.error || 'Unknown error'));
+        }
+    } catch (error) {
+        showStatus('danger', 'Error starting scheduler: ' + error.message);
+    }
+}
+
+// Stop scheduler
+async function stopScheduler() {
+    showStatus('info', 'Stopping scheduler...');
+    
+    try {
+        const response = await fetch('/api/scheduler/stop', { method: 'POST' });
+        const data = await response.json();
+        
+        if (response.ok) {
+            showStatus('success', 'Scheduler stopped successfully!');
+        } else {
+            showStatus('danger', 'Error: ' + (data.error || 'Unknown error'));
+        }
+    } catch (error) {
+        showStatus('danger', 'Error stopping scheduler: ' + error.message);
+    }
+}
+
+// Rebuild video
+async function rebuildVideo() {
+    if (!confirm('Rebuild complete video? This may take several minutes.')) {
+        return;
     }
     
-    function disableVideoButtons(disable) {
-        $('#rebuild-video-btn, #download-video-btn').prop('disabled', disable);
-    }
+    showStatus('info', 'Video rebuild queued. This may take a while...');
     
-    function disableAllActionButtons(disable) {
-        $('#test-db-btn, #debug-capture-btn, #rebuild-video-btn, #download-video-btn, #wipe-db-btn').prop('disabled', disable);
+    try {
+        const response = await fetch('/api/video/rebuild', { 
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: `timelapse_${new Date().toISOString().split('T')[0]}` })
+        });
+        const data = await response.json();
+        
+        if (response.ok) {
+            showStatus('success', 'Video rebuild started! Check back in a few minutes.');
+            setTimeout(loadVideos, 5000);
+        } else {
+            showStatus('danger', 'Error: ' + (data.error || 'Unknown error'));
+        }
+    } catch (error) {
+        showStatus('danger', 'Error rebuilding video: ' + error.message);
     }
+}
+
+// Show status message
+function showStatus(type, message) {
+    const statusEl = document.getElementById('action-status');
+    statusEl.className = `alert alert-${type}`;
+    statusEl.textContent = message;
+    statusEl.classList.remove('d-none');
+    
+    setTimeout(() => {
+        statusEl.classList.add('d-none');
+    }, 5000);
+}
+
+// Cleanup on page unload
+window.addEventListener('beforeunload', function() {
+    if (statusInterval) clearInterval(statusInterval);
+    if (countdownInterval) clearInterval(countdownInterval);
 });
 </script>
 {% endblock %}

@@ -1,0 +1,326 @@
+# Resource Protection System - Architecture
+
+```
+┌─────────────────────────────────────────────────────────────────────────┐
+│                      RESOURCE PROTECTION SYSTEM                          │
+│                            (Automatic)                                   │
+└─────────────────────────────────────────────────────────────────────────┘
+
+┌─────────────────────────────────────────────────────────────────────────┐
+│  USER CODE                                                               │
+├─────────────────────────────────────────────────────────────────────────┤
+│                                                                          │
+│  from app.snap_shot import get_snapshot                                 │
+│                                                                          │
+│  snapshot = get_snapshot(cord1, cord2)  ←──── Just call it!            │
+│                                               Protection is automatic    │
+└───────────────────────────┬─────────────────────────────────────────────┘
+                            │
+                            ↓
+┌─────────────────────────────────────────────────────────────────────────┐
+│  PROTECTION LAYER (Automatic)                                            │
+├─────────────────────────────────────────────────────────────────────────┤
+│                                                                          │
+│  ┌──────────────────┐  ┌──────────────────┐  ┌──────────────────┐     │
+│  │   RAM Monitor    │  │  Rate Limiter    │  │  Chunk Manager   │     │
+│  ├──────────────────┤  ├──────────────────┤  ├──────────────────┤     │
+│  │ • Check RAM      │  │ • Max 10 req/s   │  │ • Calculate      │     │
+│  │ • Wait if high   │  │ • Auto spacing   │  │   chunks         │     │
+│  │ • Threshold:80%  │  │ • Token bucket   │  │ • Based on RAM   │     │
+│  └──────────────────┘  └──────────────────┘  └──────────────────┘     │
+│                                                                          │
+│  ┌──────────────────────────────────────────────────────────────────┐  │
+│  │  Decision Logic                                                   │  │
+│  │  ────────────────────────────────────────────────────────────────│  │
+│  │  IF area > 500MB:                                                │  │
+│  │     ✓ Auto-enable chunking                                       │  │
+│  │     ✓ Download in small batches                                  │  │
+│  │     ✓ Free memory after each chunk                               │  │
+│  │  ELSE:                                                            │  │
+│  │     ✓ Standard mode (faster)                                     │  │
+│  │                                                                   │  │
+│  │  ALWAYS:                                                          │  │
+│  │     ✓ Check RAM before each operation                            │  │
+│  │     ✓ Rate limit all requests                                    │  │
+│  │     ✓ Retry on failure (exponential backoff)                     │  │
+│  └──────────────────────────────────────────────────────────────────┘  │
+└───────────────────────────┬─────────────────────────────────────────────┘
+                            │
+                            ↓
+┌─────────────────────────────────────────────────────────────────────────┐
+│  DOWNLOAD LAYER                                                          │
+├─────────────────────────────────────────────────────────────────────────┤
+│                                                                          │
+│  ┌──────────────────────────────────────────────────────────────────┐  │
+│  │  Standard Mode (Small Areas)                                      │  │
+│  │  ────────────────────────────────────────────────────────────────│  │
+│  │                                                                   │  │
+│  │  1. Download all tiles                                           │  │
+│  │  2. Merge into single image                                      │  │
+│  │  3. Crop to final size                                           │  │
+│  │  4. Return result                                                │  │
+│  │                                                                   │  │
+│  │  ⚡ Fast  │  💾 More RAM                                         │  │
+│  └──────────────────────────────────────────────────────────────────┘  │
+│                                                                          │
+│  ┌──────────────────────────────────────────────────────────────────┐  │
+│  │  Chunked Mode (Large Areas)                                      │  │
+│  │  ────────────────────────────────────────────────────────────────│  │
+│  │                                                                   │  │
+│  │  FOR each chunk of N tiles:                                      │  │
+│  │    1. Check RAM availability                                     │  │
+│  │    2. Download chunk                                             │  │
+│  │    3. Process immediately                                        │  │
+│  │    4. Free memory                                                │  │
+│  │    5. Log progress                                               │  │
+│  │    6. Wait (rate limiting)                                       │  │
+│  │  END FOR                                                          │  │
+│  │                                                                   │  │
+│  │  🐢 Slower  │  💾 Low RAM  │  ✅ Stable                         │  │
+│  └──────────────────────────────────────────────────────────────────┘  │
+└───────────────────────────┬─────────────────────────────────────────────┘
+                            │
+                            ↓
+┌─────────────────────────────────────────────────────────────────────────┐
+│  SERVER (wplace.live)                                                    │
+├─────────────────────────────────────────────────────────────────────────┤
+│  • Receives requests                                                     │
+│  • Returns tile images                                                   │
+│  • Protected by rate limiting (our side)                                 │
+└─────────────────────────────────────────────────────────────────────────┘
+
+
+═══════════════════════════════════════════════════════════════════════════
+                           DEFERRED DOWNLOAD SYSTEM
+═══════════════════════════════════════════════════════════════════════════
+
+┌─────────────────────────────────────────────────────────────────────────┐
+│  QUEUE SYSTEM (For Batch/Deferred Operations)                           │
+├─────────────────────────────────────────────────────────────────────────┤
+│                                                                          │
+│  Step 1: Add to Queue                                                   │
+│  ─────────────────────                                                  │
+│  queue = SnapshotQueue()                                                │
+│  queue.add_snapshot_request(cord1, cord2, metadata)                     │
+│  queue.add_snapshot_request(cord3, cord4, metadata)                     │
+│  queue.add_snapshot_request(cord5, cord6, metadata)                     │
+│                                                                          │
+│  ↓                                                                       │
+│                                                                          │
+│  Step 2: Process Later (Off-Peak Hours)                                 │
+│  ────────────────────────────────────────                               │
+│  results = queue.process_queue(delay_between=2.0)                       │
+│                                                                          │
+│  ├─→ Download snapshot 1 (with protection)                              │
+│  │   Wait 2 seconds...                                                  │
+│  ├─→ Download snapshot 2 (with protection)                              │
+│  │   Wait 2 seconds...                                                  │
+│  └─→ Download snapshot 3 (with protection)                              │
+│                                                                          │
+│  Benefits:                                                               │
+│  • Schedule during low-activity periods                                  │
+│  • Controlled rate limiting                                              │
+│  • Progress tracking                                                     │
+│  • Resume capability                                                     │
+│                                                                          │
+└─────────────────────────────────────────────────────────────────────────┘
+
+
+═══════════════════════════════════════════════════════════════════════════
+                         DECORATOR-BASED PROTECTION
+═══════════════════════════════════════════════════════════════════════════
+
+┌─────────────────────────────────────────────────────────────────────────┐
+│  OPTION 1: Function Decorators                                          │
+├─────────────────────────────────────────────────────────────────────────┤
+│                                                                          │
+│  from app.utils.resource_manager import ram_safe, rate_limit           │
+│                                                                          │
+│  @ram_safe(max_ram_percent=80.0, wait_timeout=60)                      │
+│  @rate_limit(max_calls=10, time_window_seconds=1.0)                    │
+│  def my_function():                                                     │
+│      # Your code here                                                   │
+│      # Automatically protected!                                         │
+│      pass                                                               │
+│                                                                          │
+│  How it works:                                                          │
+│  ─────────────                                                          │
+│  1. Check RAM before function runs                                      │
+│  2. Wait if RAM too high (up to 60s)                                    │
+│  3. Check rate limit                                                    │
+│  4. Wait if too many calls                                              │
+│  5. Run function                                                        │
+│  6. Check RAM after (warning if high)                                   │
+│                                                                          │
+└─────────────────────────────────────────────────────────────────────────┘
+
+
+═══════════════════════════════════════════════════════════════════════════
+                         INTEGRATION WITH CAPTURE JOB
+═══════════════════════════════════════════════════════════════════════════
+
+┌─────────────────────────────────────────────────────────────────────────┐
+│  BEFORE (Unsafe)                                                         │
+├─────────────────────────────────────────────────────────────────────────┤
+│                                                                          │
+│  class CaptureJob:                                                      │
+│      def capture_frame(self):                                           │
+│          # Capture logic here                                           │
+│          return frame  # May crash if RAM low!                          │
+│                                                                          │
+└─────────────────────────────────────────────────────────────────────────┘
+
+                                    ↓
+                            UPGRADE WITH
+                                    ↓
+
+┌─────────────────────────────────────────────────────────────────────────┐
+│  AFTER (Protected)                                                       │
+├─────────────────────────────────────────────────────────────────────────┤
+│                                                                          │
+│  from app.snap_shot import get_snapshot                                 │
+│                                                                          │
+│  class CaptureJob:                                                      │
+│      def capture_frame(self):                                           │
+│          return get_snapshot(                                           │
+│              self.cord1,                                                │
+│              self.cord2,                                                │
+│              use_chunked=True  # Optional                               │
+│          )                                                              │
+│          # Now protected automatically!                                 │
+│                                                                          │
+└─────────────────────────────────────────────────────────────────────────┘
+
+
+═══════════════════════════════════════════════════════════════════════════
+                              MEMORY FLOW
+═══════════════════════════════════════════════════════════════════════════
+
+Standard Mode (Small Area):
+────────────────────────────
+
+RAM Usage:  ▂▂▂▂▄▄▄▄▄▄▄▄▄▄▄▄▄▄▆▆▆▆▆▆█████████▆▆▆▂▂▂▂
+            │   Load all   │ Process │ Free  │
+            └──────────────┴─────────┴────────┘
+            Start                           End
+
+Chunked Mode (Large Area):
+──────────────────────────
+
+RAM Usage:  ▂▂▄▄▂▂▄▄▂▂▄▄▂▂▄▄▂▂▄▄▂▂▄▄▂▂▄▄▂▂▄▄▂▂
+            │ │ │ │ │ │ │ │ │ │ │ │ │ │ │ │
+            └─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴─┴──┘
+            Each peak = 1 chunk
+            Processed and freed immediately
+            Start                           End
+
+
+═══════════════════════════════════════════════════════════════════════════
+                          CONFIGURATION PRESETS
+═══════════════════════════════════════════════════════════════════════════
+
+┌──────────────────────────────────────────────────────────────────────┐
+│  Low RAM System (< 4GB)                                               │
+├──────────────────────────────────────────────────────────────────────┤
+│  ResourceManager(                                                     │
+│      max_ram_percent=70.0,      # Conservative                       │
+│      max_requests_per_second=3, # Slow rate                          │
+│      max_chunk_size_mb=50       # Small chunks                       │
+│  )                                                                    │
+│                                                                       │
+│  get_snapshot(cord1, cord2,                                          │
+│      use_chunked=True,                                               │
+│      max_tiles_per_chunk=3      # Very small chunks                  │
+│  )                                                                    │
+└──────────────────────────────────────────────────────────────────────┘
+
+┌──────────────────────────────────────────────────────────────────────┐
+│  Medium RAM System (4-8GB) ⭐ RECOMMENDED                            │
+├──────────────────────────────────────────────────────────────────────┤
+│  ResourceManager(                                                     │
+│      max_ram_percent=80.0,      # Default                            │
+│      max_requests_per_second=10,# Moderate rate                      │
+│      max_chunk_size_mb=100      # Good balance                       │
+│  )                                                                    │
+│                                                                       │
+│  get_snapshot(cord1, cord2,                                          │
+│      use_chunked=True,                                               │
+│      max_tiles_per_chunk=10     # Standard                           │
+│  )                                                                    │
+└──────────────────────────────────────────────────────────────────────┘
+
+┌──────────────────────────────────────────────────────────────────────┐
+│  High RAM System (16GB+)                                              │
+├──────────────────────────────────────────────────────────────────────┤
+│  ResourceManager(                                                     │
+│      max_ram_percent=85.0,      # Can use more                       │
+│      max_requests_per_second=20,# Fast rate                          │
+│      max_chunk_size_mb=200      # Large chunks                       │
+│  )                                                                    │
+│                                                                       │
+│  get_snapshot(cord1, cord2,                                          │
+│      use_chunked=False          # Can load all at once               │
+│  )                                                                    │
+└──────────────────────────────────────────────────────────────────────┘
+
+
+═══════════════════════════════════════════════════════════════════════════
+                            ERROR HANDLING FLOW
+═══════════════════════════════════════════════════════════════════════════
+
+Download Request
+      ↓
+   Check RAM ────→ RAM too high? ───→ Wait up to 60s ───→ Still high? ──→ ❌ Error
+      ↓ OK                              ↓ OK
+   Check Rate ───→ Too many reqs? ──→ Wait for slot ───→ Timeout? ─────→ ❌ Error
+      ↓ OK                              ↓ OK
+   Download ─────→ Network error? ──→ Retry (3x) ──────→ Still fails? ──→ ❌ Error
+      ↓ OK            ↓ OK              ↓ OK
+   Process            Return            Return empty tile (fallback)
+      ↓
+   ✅ Success
+
+
+═══════════════════════════════════════════════════════════════════════════
+                          MONITORING & LOGGING
+═══════════════════════════════════════════════════════════════════════════
+
+Real-time Status:
+─────────────────
+
+┌─────────────────────────────────────────────────────────────────────┐
+│  manager.get_status()                                                │
+├─────────────────────────────────────────────────────────────────────┤
+│  {                                                                   │
+│    'ram_usage_percent': 77.9,       ← Current RAM usage             │
+│    'available_ram_mb': 3562,        ← Available RAM                 │
+│    'rate_limit': {                                                   │
+│      'current_calls': 3,            ← Active calls in window        │
+│      'max_calls': 10,               ← Max allowed                   │
+│      'time_window_seconds': 1.0,    ← Time window                   │
+│      'available_slots': 7           ← Free slots                    │
+│    },                                                                │
+│    'max_chunk_size_mb': 100.0       ← Chunk size setting            │
+│  }                                                                   │
+└─────────────────────────────────────────────────────────────────────┘
+
+Log Output Example:
+───────────────────
+
+2025-10-02 17:44:43 - app.snap_shot - INFO - Snapshot area: 2x2 tiles (4 total)
+2025-10-02 17:44:43 - app.snap_shot - INFO - Estimated RAM needed: 15.3 MB
+2025-10-02 17:44:43 - app.snap_shot - INFO - Using standard download mode
+2025-10-02 17:44:44 - app.snap_shot - INFO - Downloaded 10/100 tiles (10.0%)
+2025-10-02 17:44:45 - app.snap_shot - INFO - Merging tiles...
+2025-10-02 17:44:45 - app.snap_shot - INFO - Cropping image...
+2025-10-02 17:44:45 - app.snap_shot - INFO - Snapshot complete: (300, 300, 4), 0.34 MB
+
+
+═══════════════════════════════════════════════════════════════════════════
+
+                     🎉 FULLY AUTOMATED PROTECTION 🎉
+
+                     Just call get_snapshot(cord1, cord2)
+                     Everything else is handled automatically!
+
+═══════════════════════════════════════════════════════════════════════════

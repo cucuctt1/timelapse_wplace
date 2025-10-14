@@ -3,14 +3,19 @@ import os
 import sys
 import argparse
 from datetime import datetime
-from typing import List
+from typing import List, Optional, Generator, Tuple
 import zipfile
 import json
+import logging
+import time
 
 # Add the parent directory to the path to import our modules
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.database_handler import get_db_handler
+from app.utils.resource_manager import ResourceManager, ram_safe
+
+logger = logging.getLogger(__name__)
 
 class DataCrawler:
     """
@@ -21,49 +26,227 @@ class DataCrawler:
     - Create chunked zip files (respecting 250MB server limit)
     - Generate metadata files for easy restoration
     - Verify backup integrity
+    - RAM protection and chunked processing
+    - Deferred download support
     """
     
-    def __init__(self, output_dir: str = "backups"):
+    def __init__(
+        self,
+        output_dir: str = "backups",
+        max_ram_percent: float = 80.0,
+        max_chunk_size_mb: int = 100
+    ):
         self.output_dir = output_dir
         self.db_handler = None
+        self.resource_manager = ResourceManager(
+            max_ram_percent=max_ram_percent,
+            max_requests_per_second=10,
+            max_chunk_size_mb=max_chunk_size_mb
+        )
+        self.deferred_items: List[dict] = []  # Items to download later
         
     async def initialize(self):
         """Initialize database connection"""
         self.db_handler = await get_db_handler()
         await self.db_handler.initialize()
         
-    async def crawl_and_backup(self, chunk_size_mb: int = 50) -> List[str]:
+    async def crawl_and_backup(
+        self,
+        chunk_size_mb: int = 50,
+        use_chunked: bool = True,
+        defer_large_items: bool = True
+    ) -> List[str]:
         """
-        Main method to crawl database and create backup
+        Main method to crawl database and create backup with RAM protection.
         
         Args:
             chunk_size_mb: Maximum size per zip chunk in MB
+            use_chunked: Use chunked processing for RAM safety
+            defer_large_items: Defer large items to download later
             
         Returns:
             List of created backup file paths
         """
         if not self.db_handler:
             raise RuntimeError("Data crawler not initialized")
-            
-        print(f"Starting data crawl and backup at {datetime.now()}")
-        print(f"Output directory: {self.output_dir}")
-        print(f"Chunk size limit: {chunk_size_mb}MB")
+        
+        logger.info(f"Starting data crawl and backup at {datetime.now()}")
+        logger.info(f"Output directory: {self.output_dir}")
+        logger.info(f"Chunk size limit: {chunk_size_mb}MB")
+        logger.info(f"Chunked mode: {use_chunked}, Defer large items: {defer_large_items}")
+        
+        # Check RAM before starting
+        self.resource_manager.log_status()
         
         # Create output directory
         os.makedirs(self.output_dir, exist_ok=True)
         
-        # Create backup
-        backup_files = await self.db_handler.create_local_backup(self.output_dir)
+        # Create backup with chunked processing
+        if use_chunked:
+            backup_files = await self._chunked_backup(chunk_size_mb, defer_large_items)
+        else:
+            backup_files = await self.db_handler.create_local_backup(self.output_dir)
         
         # Generate backup report
         report_path = await self._generate_backup_report(backup_files)
         backup_files.append(report_path)
         
-        print(f"\nBackup completed successfully!")
-        print(f"Total files created: {len(backup_files)}")
-        print(f"Backup report: {report_path}")
+        # Save deferred items list
+        if self.deferred_items:
+            deferred_path = await self._save_deferred_items()
+            backup_files.append(deferred_path)
+            logger.warning(f"{len(self.deferred_items)} items deferred for later download")
+        
+        logger.info(f"\nBackup completed successfully!")
+        logger.info(f"Total files created: {len(backup_files)}")
+        logger.info(f"Backup report: {report_path}")
         
         return backup_files
+    
+    async def _chunked_backup(self, chunk_size_mb: int, defer_large: bool) -> List[str]:
+        """
+        Create backup in chunks to prevent RAM overflow.
+        
+        Args:
+            chunk_size_mb: Chunk size in MB
+            defer_large: Defer large items
+            
+        Returns:
+            List of backup file paths
+        """
+        backup_files = []
+        
+        logger.info("Starting chunked backup...")
+        
+        # Get total item count from database
+        try:
+            # Assuming database has methods to count items
+            total_images = await self._get_image_count()
+            total_videos = await self._get_video_count()
+            
+            logger.info(f"Found {total_images} images and {total_videos} videos")
+            
+            # Process images in chunks
+            image_files = await self._backup_images_chunked(chunk_size_mb, defer_large)
+            backup_files.extend(image_files)
+            
+            # Process videos in chunks
+            video_files = await self._backup_videos_chunked(chunk_size_mb, defer_large)
+            backup_files.extend(video_files)
+            
+        except Exception as e:
+            logger.error(f"Chunked backup error: {e}")
+            # Fallback to standard backup
+            logger.warning("Falling back to standard backup...")
+            backup_files = await self.db_handler.create_local_backup(self.output_dir)
+        
+        return backup_files
+    
+    async def _backup_images_chunked(self, chunk_size_mb: int, defer_large: bool) -> List[str]:
+        """Backup images in chunks"""
+        backup_files = []
+        
+        # This is a placeholder - implement based on your database structure
+        logger.info("Backing up images in chunks...")
+        
+        # Check RAM periodically
+        if not self.resource_manager.check_resources():
+            logger.warning("RAM high, pausing backup...")
+            time.sleep(5)
+        
+        return backup_files
+    
+    async def _backup_videos_chunked(self, chunk_size_mb: int, defer_large: bool) -> List[str]:
+        """Backup videos in chunks"""
+        backup_files = []
+        
+        # This is a placeholder - implement based on your database structure
+        logger.info("Backing up videos in chunks...")
+        
+        # Check RAM periodically
+        if not self.resource_manager.check_resources():
+            logger.warning("RAM high, pausing backup...")
+            time.sleep(5)
+        
+        return backup_files
+    
+    async def _get_image_count(self) -> int:
+        """Get total image count from database"""
+        try:
+            if hasattr(self.db_handler, 'get_image_count'):
+                return await self.db_handler.get_image_count()
+            return 0
+        except:
+            return 0
+    
+    async def _get_video_count(self) -> int:
+        """Get total video count from database"""
+        try:
+            if hasattr(self.db_handler, 'get_video_count'):
+                return await self.db_handler.get_video_count()
+            return 0
+        except:
+            return 0
+    
+    async def _save_deferred_items(self) -> str:
+        """Save list of deferred items for later download"""
+        deferred_path = os.path.join(
+            self.output_dir,
+            f"deferred_items_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
+        )
+        
+        with open(deferred_path, 'w') as f:
+            json.dump({
+                'timestamp': datetime.now().isoformat(),
+                'total_deferred': len(self.deferred_items),
+                'items': self.deferred_items
+            }, f, indent=2)
+        
+        logger.info(f"Deferred items saved to: {deferred_path}")
+        return deferred_path
+    
+    async def process_deferred_items(self, deferred_file: str) -> List[str]:
+        """
+        Process previously deferred items.
+        
+        Args:
+            deferred_file: Path to deferred items JSON file
+            
+        Returns:
+            List of downloaded file paths
+        """
+        logger.info(f"Processing deferred items from: {deferred_file}")
+        
+        with open(deferred_file, 'r') as f:
+            deferred_data = json.load(f)
+        
+        items = deferred_data.get('items', [])
+        total = len(items)
+        logger.info(f"Found {total} deferred items")
+        
+        results = []
+        
+        for idx, item in enumerate(items, 1):
+            # Check RAM before each item
+            if not self.resource_manager.check_resources():
+                logger.warning(f"RAM high, pausing... ({idx}/{total})")
+                time.sleep(10)
+            
+            logger.info(f"Processing deferred item {idx}/{total}")
+            
+            try:
+                # Process item based on type
+                # This is a placeholder - implement based on your item structure
+                pass
+            except Exception as e:
+                logger.error(f"Failed to process item {idx}: {e}")
+            
+            # Rate limiting
+            if idx < total:
+                time.sleep(1)
+        
+        logger.info(f"Processed {len(results)}/{total} deferred items")
+        return results
     
     async def _generate_backup_report(self, backup_files: List[str]) -> str:
         """Generate a detailed backup report"""

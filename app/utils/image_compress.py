@@ -18,7 +18,7 @@ except ImportError:
 
 def compress_image(
     image: Union[np.ndarray, Image.Image],
-    max_size: Tuple[int, int] = (1920, 1080),
+    max_size: Optional[Tuple[int, int]] = None,
     quality: int = 85,
     format: str = "JPEG",
     optimize: bool = True
@@ -28,7 +28,9 @@ def compress_image(
     
     Args:
         image: Input image as NumPy array (H, W, C) or PIL Image
-        max_size: Maximum dimensions (width, height). Image will be resized if larger.
+        max_size: Optional maximum dimensions (width, height).
+            If provided, image will be downscaled but never upscaled.
+            If None, original dimensions are preserved.
         quality: JPEG/WebP quality (1-100). 85 is a good balance. Lower = smaller file.
         format: Output format ('JPEG', 'PNG', 'WebP'). JPEG is smallest for photos.
         optimize: Enable format-specific optimization (slightly slower but smaller).
@@ -68,7 +70,7 @@ def compress_image(
         pil_image = rgb_image
     
     # Resize if larger than max_size
-    if pil_image.width > max_size[0] or pil_image.height > max_size[1]:
+    if max_size and (pil_image.width > max_size[0] or pil_image.height > max_size[1]):
         pil_image.thumbnail(max_size, Image.Resampling.LANCZOS)
     
     # Compress to bytes
@@ -94,7 +96,7 @@ def compress_image(
 def compress_image_to_target_size(
     image: Union[np.ndarray, Image.Image],
     target_kb: int = 200,
-    max_size: Tuple[int, int] = (1920, 1080),
+    max_size: Optional[Tuple[int, int]] = None,
     format: str = "JPEG",
     min_quality: int = 50,
     max_quality: int = 95
@@ -105,7 +107,9 @@ def compress_image_to_target_size(
     Args:
         image: Input image as NumPy array or PIL Image
         target_kb: Target file size in kilobytes
-        max_size: Maximum dimensions (width, height)
+        max_size: Optional maximum dimensions (width, height).
+            If provided, images will be downscaled but never upscaled.
+            If None, original dimensions are preserved.
         format: Output format ('JPEG', 'PNG', 'WebP')
         min_quality: Minimum acceptable quality
         max_quality: Starting quality value
